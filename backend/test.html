@@ -1,0 +1,47 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Tes Backend</title>
+
+<body style="font-family:sans-serif;max-width:560px;margin:2rem auto">
+    <h2>Tes Backend</h2>
+
+    <h3>1. Daftar pengunjung</h3>
+    <input id="rn" placeholder="Nama">
+    <input id="re" placeholder="Email">
+    <input id="rp" placeholder="Password (min 8)" type="password">
+    <button onclick="daftar()">Daftar</button>
+
+    <h3>2. Login</h3>
+    <input id="le" placeholder="Email">
+    <input id="lp" placeholder="Password" type="password">
+    <select id="portal">
+        <option value="visitor">Portal pengunjung</option>
+        <option value="admin">Portal admin</option>
+    </select>
+    <button onclick="login()">Login</button>
+
+    <h3>3. Lainnya</h3>
+    <button onclick="cek()">Cek siapa yang login</button>
+    <button onclick="adminArea()">Buka area admin</button>
+    <button onclick="logout()">Logout</button>
+
+    <h3>Hasil dari server:</h3>
+    <pre id="out" style="background:#eee;padding:1rem;white-space:pre-wrap"></pre>
+
+    <script>
+        async function kirim(url, body) {
+            const res = await fetch(url, {
+                method: body ? 'POST' : 'GET',
+                headers: { 'Content-Type': 'application/json' },
+                body: body ? JSON.stringify(body) : undefined
+            });
+            const data = await res.json();
+            document.getElementById('out').textContent = 'Status: ' + res.status + '\n' + JSON.stringify(data, null, 2);
+        }
+        const v = id => document.getElementById(id).value;
+        const daftar = () => kirim('auth/register.php', { name: v('rn'), email: v('re'), password: v('rp') });
+        const login = () => kirim('auth/login.php', { email: v('le'), password: v('lp'), portal: v('portal') });
+        const cek = () => kirim('auth/me.php');
+        const adminArea = () => kirim('admin_area.php');
+        const logout = () => kirim('auth/logout.php', {});
+    </script>
