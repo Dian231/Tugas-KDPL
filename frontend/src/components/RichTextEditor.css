@@ -1,0 +1,98 @@
+.rte-wrapper {
+  border: 1px solid #2e334d;
+  border-radius: 8px;
+  background: #141724;
+  overflow: hidden;
+}
+
+.rte-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.6rem 0.75rem;
+  background: #1b1f31;
+  border-bottom: 1px solid #2e334d;
+}
+
+.rte-select {
+  background: #11141e;
+  color: #e2e8f0;
+  border: 1px solid #334155;
+  border-radius: 5px;
+  padding: 0.35rem 0.6rem;
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.rte-btn {
+  background: #23283d;
+  color: #e2e8f0;
+  border: 1px solid #334155;
+  border-radius: 5px;
+  padding: 0.35rem 0.65rem;
+  font-size: 0.84rem;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.rte-btn:hover {
+  background: #ff6600;
+  border-color: #ff6600;
+  color: #fff;
+}
+
+.rte-divider {
+  width: 1px;
+  height: 20px;
+  background: #334155;
+  margin: 0 0.2rem;
+}
+
+.rte-editable {
+  min-height: 280px;
+  max-height: 520px;
+  overflow-y: auto;
+  padding: 1rem 1.15rem;
+  color: #f1f5f9;
+  font-size: 0.96rem;
+  line-height: 1.7;
+  outline: none;
+}
+
+.rte-editable:empty::before {
+  content: attr(data-placeholder);
+  color: #64748b;
+  pointer-events: none;
+}
+
+.rte-editable h1,
+.rte-editable h2,
+.rte-editable h3 {
+  color: #fff;
+  margin: 1rem 0 0.5rem 0;
+}
+
+.rte-editable p {
+  margin: 0 0 0.75rem 0;
+}
+
+.rte-editable ul,
+.rte-editable ol {
+  margin: 0.5rem 0 0.75rem 1.5rem;
+}
+
+.rte-editable blockquote {
+  margin: 0.75rem 0;
+  padding: 0.65rem 1rem;
+  border-left: 4px solid #ff6600;
+  background: rgba(255, 102, 0, 0.08);
+  color: #cbd5e1;
+  font-style: italic;
+}
+
+.rte-editable a {
+  color: #ff8533;
+  text-decoration: underline;
+}
