@@ -4,7 +4,6 @@ import { api } from '../api';
 import { useAuth } from '../AuthContext';
 import { subscribeArticlesUpdated } from '../utils/articleSync';
 
-// Halaman publik: tidak perlu login, hanya menampilkan artikel berstatus 'published'
 export default function Home() {
   const { user } = useAuth();
   const [articles, setArticles] = useState([]);
@@ -223,7 +222,7 @@ export default function Home() {
                 }}
               >
                 <span>
-                  {a.author || 'Tim EsportWiki'} • {dateStr}
+                  {a.author || 'Tim EsportWiki'} • {dateStr} • Diedit {a.edit_count ?? 0} kali
                 </span>
                 <div style={{ display: 'flex', gap: '0.65rem', alignItems: 'center' }}>
                   {user && user.role === 'visitor' && (

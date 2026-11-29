@@ -4,7 +4,6 @@ import { useAuth } from './AuthContext';
 export const LOGIN_REQUIRED_MSG =
   'Silakan login atau buat akun terlebih dahulu untuk berkontribusi dan mengedit artikel di EsportWiki.';
 
-// role: 'admin' atau 'visitor'
 export default function ProtectedRoute({ role, children }) {
   const { user, loading } = useAuth();
   const location = useLocation();

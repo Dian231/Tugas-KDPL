@@ -6,7 +6,7 @@ import RichTextEditor from '../components/RichTextEditor';
 import '../components/AddArticleForm.css';
 
 export default function UserContributeForm() {
-  const { slug } = useParams(); // If present, proposing a revision for an existing published article
+  const { slug } = useParams();
   const [searchParams] = useSearchParams();
   const draftIdParam = searchParams.get('draft');
   const isRevisionMode = Boolean(slug);
@@ -42,7 +42,6 @@ export default function UserContributeForm() {
       .catch(() => {});
   }, [isRevisionMode, draftIdParam]);
 
-  // Load existing published article for revision
   useEffect(() => {
     if (!isRevisionMode) return;
     setInitialLoading(true);
@@ -63,7 +62,6 @@ export default function UserContributeForm() {
       .finally(() => setInitialLoading(false));
   }, [slug, isRevisionMode]);
 
-  // Load existing user draft if editing draft
   useEffect(() => {
     if (!draftIdParam || isRevisionMode) return;
     setInitialLoading(true);
@@ -94,9 +92,8 @@ export default function UserContributeForm() {
   };
 
   const stripHtml = (html) => {
-    const tmp = document.createElement('div');
-    tmp.innerHTML = html || '';
-    return (tmp.textContent || tmp.innerText || '').trim();
+    const doc = new DOMParser().parseFromString(html || '', 'text/html');
+    return (doc.body.textContent || '').trim();
   };
 
   const handleSubmit = async (targetStatus) => {
@@ -136,7 +133,7 @@ export default function UserContributeForm() {
           thumbnail: thumbnail.trim(),
           summary: summary.trim(),
           content,
-          status: targetStatus, // 'draft' atau 'pending'
+          status: targetStatus,
         });
       }
 

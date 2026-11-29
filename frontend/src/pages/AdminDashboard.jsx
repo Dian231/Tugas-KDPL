@@ -52,7 +52,6 @@ export default function AdminDashboard() {
       }
       setLogs(Array.isArray(logRes.logs) ? logRes.logs : []);
     } catch (e) {
-      console.error(e);
       setMsg(e.message || 'Terjadi kesalahan');
     } finally {
       setLoading(false);
@@ -130,10 +129,22 @@ export default function AdminDashboard() {
                 <h2>Selamat datang, {user.name}</h2>
                 <p>{msg}</p>
                 <div className={styles.statsGrid}>
-                  <div className={styles.statCard}>Total Artikel: {counts.total}</div>
-                  <div className={styles.statCard}>Artikel Diterbitkan: {counts.published}</div>
-                  <div className={styles.statCard}>Draft Artikel: {counts.draft}</div>
-                  <div className={styles.statCard}>Menunggu Persetujuan: {counts.pending}</div>
+                  <div className={`${styles.statCard} ${styles.total}`}>
+                    <span className={styles.label}>Total Artikel</span>
+                    <span className={styles.number}>{counts.total}</span>
+                  </div>
+                  <div className={`${styles.statCard} ${styles.published}`}>
+                    <span className={styles.label}>Artikel Diterbitkan</span>
+                    <span className={styles.number}>{counts.published}</span>
+                  </div>
+                  <div className={`${styles.statCard} ${styles.draft}`}>
+                    <span className={styles.label}>Draft Artikel</span>
+                    <span className={styles.number}>{counts.draft}</span>
+                  </div>
+                  <div className={`${styles.statCard} ${styles.pending}`}>
+                    <span className={styles.label}>Menunggu Persetujuan</span>
+                    <span className={styles.number}>{counts.pending}</span>
+                  </div>
                 </div>
               </section>
 
@@ -142,7 +153,17 @@ export default function AdminDashboard() {
                 <section className={styles.featuredNews}>
                   <h3>Berita Unggulan</h3>
                   <div className={styles.carousel}>
-                    <button onClick={prevFeatured} className={styles.carouselBtn}>←</button>
+                    <button
+                      type="button"
+                      onClick={prevFeatured}
+                      className={styles.carouselBtn}
+                      aria-label="Berita sebelumnya"
+                      title="Berita sebelumnya"
+                    >
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <polyline points="15 18 9 12 15 6" />
+                      </svg>
+                    </button>
                     <div className={styles.featuredItem}>
                       {safeFeatured.thumbnail && (
                         <img src={safeFeatured.thumbnail} alt={safeFeatured.title} className={styles.featuredImg} />
@@ -154,7 +175,17 @@ export default function AdminDashboard() {
                         <small>{new Date(safeFeatured.published_at || safeFeatured.created_at).toLocaleDateString('id-ID')}</small>
                       </div>
                     </div>
-                    <button onClick={nextFeatured} className={styles.carouselBtn}>→</button>
+                    <button
+                      type="button"
+                      onClick={nextFeatured}
+                      className={styles.carouselBtn}
+                      aria-label="Berita berikutnya"
+                      title="Berita berikutnya"
+                    >
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <polyline points="9 18 15 12 9 6" />
+                      </svg>
+                    </button>
                   </div>
                   <div className={styles.supportingGrid}>
                     {publishedList.filter((a) => a.id !== safeFeatured.id).slice(0, 3).map((a) => (

@@ -1,10 +1,10 @@
 /* ---------- Dark Theme Variables ---------- */
 :root {
-  --bg-dark: #1b1c2e;          /* charcoal */
-  --bg-card: #25273c;          /* slightly lighter */
-  --text-primary: #e0e0e6;    /* light gray */
-  --text-muted: #a0a1b2;      /* muted text */
-  --accent: #ff4d00;           /* esports orange/red */
+  --bg-dark: #1b1c2e;
+  --bg-card: #25273c;
+  --text-primary: #e0e0e6;
+  --text-muted: #a0a1b2;
+  --accent: #ff4d00;
   --danger: #e04c4c;
   --border: #2e2f44;
   --nav-height: 60px;
@@ -108,3 +108,184 @@ form button:disabled { opacity: .6; cursor: wait; }
 /* ---------- Admin Specific Overrides ---------- */
 .admin h1 { color: var(--accent); }
 .admin form button { background: var(--accent); }
+
+/* ---------- Beranda baru ---------- */
+.home { max-width: 1200px; margin: 0 auto; }
+
+.home-hero {
+  text-align: center;
+  padding: 3.5rem 1rem 2.5rem;
+  background: radial-gradient(circle at 50% 0%, #2a2d52 0%, transparent 70%);
+}
+.home-hero h1 { font-size: clamp(2rem, 5vw, 3.2rem); margin: 0; }
+.home-hero h1 span { color: var(--accent); }
+.home-hero p { color: var(--text-muted); margin: .6rem 0 1.8rem; }
+
+.home-search {
+  display: flex;
+  max-width: 760px;
+  margin: 0 auto;
+  background: var(--bg-card);
+  border: 2px solid var(--border);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.home-search:focus-within { border-color: var(--accent); }
+.home-search select,
+.home-search input {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  color: var(--text-primary);
+  font: inherit;
+  padding: 1rem;
+}
+.home-search select { border-right: 1px solid var(--border); cursor: pointer; }
+.home-search select option { background: var(--bg-card); }
+.home-search input { flex: 1; min-width: 0; }
+.home-search input:focus-visible,
+.home-search select:focus-visible { outline: none; }
+
+.home-stats {
+  display: flex;
+  justify-content: center;
+  gap: 2rem;
+  margin-top: 1.5rem;
+  color: var(--text-muted);
+}
+.home-stats b {
+  display: block;
+  font: 700 1.6rem 'Chakra Petch', sans-serif;
+  color: var(--text-primary);
+}
+
+.home-main { padding: 1rem 1rem 3rem; }
+.home-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: 1.5rem;
+}
+
+.gcard {
+  background: var(--bg-card);
+  border-radius: 14px;
+  overflow: hidden;
+  border-bottom: 4px solid var(--c);
+  transition: transform .2s, box-shadow .2s;
+}
+.gcard:hover { transform: translateY(-5px); box-shadow: 0 12px 28px rgba(0,0,0,.45); }
+.gcard-banner {
+  position: relative;
+  height: 130px;
+  padding: 1.1rem;
+  display: flex;
+  align-items: flex-end;
+  background-color: #0d0e1a;
+  background-image:
+    linear-gradient(to top, rgba(13,14,26,.85), rgba(13,14,26,.1)),
+    var(--img, linear-gradient(135deg, var(--c), #0d0e1a 90%));
+  background-size: cover;
+  background-position: center;
+}
+.gcard-banner h2 { margin: 0; font-size: 1.4rem; text-shadow: 0 2px 6px rgba(0,0,0,.5); }
+.gcard-badge {
+  position: absolute;
+  right: 1.1rem;
+  bottom: -22px;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--c);
+  border: 4px solid var(--bg-card);
+  font: 700 1rem 'Chakra Petch', sans-serif;
+  color: #fff;
+}
+.gcard-list { padding: 2rem 1.1rem 1rem; }
+.gcard-list a {
+  display: block;
+  padding: .6rem 0;
+  color: var(--text-primary);
+  text-decoration: none;
+  border-bottom: 1px solid var(--border);
+}
+.gcard-list a:last-child { border-bottom: 0; }
+.gcard-list a:hover { color: var(--c); }
+.gcard-list small { display: block; color: var(--text-muted); font-size: .8rem; }
+
+.home-footer {
+  text-align: center;
+  color: var(--text-muted);
+  padding: 1.5rem;
+  border-top: 1px solid var(--border);
+  font-size: .9rem;
+}
+
+/* ---------- Halaman Masuk / Daftar (kartu di tengah) ---------- */
+main.wrap:has(section.narrow) {
+  min-height: calc(100vh - var(--nav-height));
+  display: grid;
+  place-items: start center;
+  padding-top: 3rem;
+  background: radial-gradient(circle at 50% 0%, #2a2d52 0%, transparent 60%);
+}
+
+section.wrap.narrow {
+  width: 100%;
+  max-width: 440px;
+  margin: 0 auto;
+  padding: 2rem 2rem 1.6rem;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-top: 4px solid var(--accent);
+  border-radius: 14px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, .45);
+}
+
+section.narrow h1 { margin: 0; font-size: 1.7rem; text-align: center; }
+.auth-sub { margin: .4rem 0 0; text-align: center; color: var(--text-muted); font-size: .95rem; }
+
+section.narrow form { margin-top: 1.4rem; gap: 1.1rem; }
+section.narrow label { font-size: .9rem; color: var(--text-muted); }
+
+section.narrow input {
+  padding: .8rem .9rem;
+  background: #1b1c2e;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text-primary);
+  transition: border-color .15s, box-shadow .15s;
+}
+section.narrow input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(255, 77, 0, .2);
+}
+section.narrow input:focus-visible { outline: none; }
+
+section.narrow input:-webkit-autofill,
+section.narrow input:-webkit-autofill:focus {
+  -webkit-box-shadow: 0 0 0 1000px #1b1c2e inset;
+  -webkit-text-fill-color: var(--text-primary);
+  caret-color: var(--text-primary);
+}
+
+section.narrow form button {
+  padding: .85rem;
+  border-radius: 8px;
+  font-weight: 600;
+  transition: transform .15s, filter .15s;
+}
+section.narrow form button:hover:not(:disabled) { filter: brightness(1.1); transform: translateY(-1px); }
+
+section.narrow .error {
+  padding: .6rem .8rem;
+  background: rgba(224, 76, 76, .12);
+  border: 1px solid rgba(224, 76, 76, .4);
+  border-radius: 8px;
+}
+section.narrow .hint { text-align: center; color: var(--text-muted); margin: 1.2rem 0 0; }
+
+@media (max-width: 520px) {
+  section.wrap.narrow { padding: 1.5rem 1.2rem; }
+}

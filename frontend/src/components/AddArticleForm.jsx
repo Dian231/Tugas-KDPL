@@ -39,7 +39,6 @@ export default function AddArticleForm() {
   const [successMsg, setSuccessMsg] = useState('');
   const [showPreview, setShowPreview] = useState(false);
 
-  // Load categories
   useEffect(() => {
     api
       .categories()
@@ -54,7 +53,6 @@ export default function AddArticleForm() {
       .catch(() => {});
   }, [isEditMode]);
 
-  // Load article data when editing
   useEffect(() => {
     if (!isEditMode) return;
     setInitialLoading(true);
@@ -118,9 +116,27 @@ export default function AddArticleForm() {
   };
 
   const stripHtml = (html) => {
-    const tmp = document.createElement('div');
-    tmp.innerHTML = html || '';
-    return (tmp.textContent || tmp.innerText || '').trim();
+    const doc = new DOMParser().parseFromString(html || '', 'text/html');
+    return (doc.body.textContent || '').trim();
+  };
+
+  const sanitizePreviewHtml = (html) => {
+    const doc = new DOMParser().parseFromString(html || '', 'text/html');
+    doc.querySelectorAll('script, style, iframe, object, embed, form, input, button, svg').forEach((el) => el.remove());
+    doc.body.querySelectorAll('*').forEach((el) => {
+      for (const attr of Array.from(el.attributes)) {
+        const name = attr.name.toLowerCase();
+        if (name.startsWith('on') || name === 'style') {
+          el.removeAttribute(attr.name);
+        } else if (name === 'href') {
+          const val = attr.value.trim().toLowerCase();
+          if (/^(javascript|vbscript|data):/.test(val)) {
+            el.setAttribute('href', '#');
+          }
+        }
+      }
+    });
+    return doc.body.innerHTML;
   };
 
   const handleSave = async (targetStatus) => {
@@ -355,7 +371,7 @@ export default function AddArticleForm() {
               {summary && <p className="cms-preview-lead">{summary}</p>}
               <div
                 className="cms-preview-html"
-                dangerouslySetInnerHTML={{ __html: content || '<p>Belum ada isi artikel.</p>' }}
+                dangerouslySetInnerHTML={{ __html: sanitizePreviewHtml(content || '<p>Belum ada isi artikel.</p>') }}
               />
             </div>
           </div>

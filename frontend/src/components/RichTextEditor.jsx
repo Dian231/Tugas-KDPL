@@ -5,7 +5,6 @@ export default function RichTextEditor({ value, onChange, placeholder = 'Tulis i
   const editorRef = useRef(null);
   const isInternalChange = useRef(false);
 
-  // Sync external value (e.g., when loading an article for editing) without resetting cursor
   useEffect(() => {
     if (!editorRef.current) return;
     if (isInternalChange.current) {
