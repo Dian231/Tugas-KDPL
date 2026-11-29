@@ -9,7 +9,7 @@ export default defineConfig({
       '/api': {
         target: 'http://localhost',
         changeOrigin: true,
-        rewrite: (path) => path.replace(/^\/api/, '/tugas-kdpl/backend'),
+        rewrite: (path) => path.replace(/^\/api/, '/Tugas-KDPL/backend'),
       },
     },
   },
