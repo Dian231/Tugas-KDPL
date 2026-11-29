@@ -130,6 +130,7 @@ export default function AdminDashboard() {
                 <h2>Selamat datang, {user.name}</h2>
                 <p>{msg}</p>
                 <div className={styles.statsGrid}>
+<<<<<<< HEAD
                   <div className={`${styles.statCard} ${styles.total}`}>
                     <span className={styles.label}>Total Artikel</span>
                     <span className={styles.number}>{counts.total}</span>
@@ -146,6 +147,12 @@ export default function AdminDashboard() {
                     <span className={styles.label}>Menunggu Persetujuan</span>
                     <span className={styles.number}>{counts.pending}</span>
                   </div>
+=======
+                  <div className={styles.statCard}>Total Artikel: {counts.total}</div>
+                  <div className={styles.statCard}>Artikel Diterbitkan: {counts.published}</div>
+                  <div className={styles.statCard}>Draft Artikel: {counts.draft}</div>
+                  <div className={styles.statCard}>Menunggu Persetujuan: {counts.pending}</div>
+>>>>>>> e82ded634d900e64d0c97dd72f3396d9142fd4be
                 </div>
               </section>
 
@@ -273,4 +280,8 @@ export default function AdminDashboard() {
       </div>
     </div>
   );
+<<<<<<< HEAD
 }
+=======
+}
+>>>>>>> e82ded634d900e64d0c97dd72f3396d9142fd4be
