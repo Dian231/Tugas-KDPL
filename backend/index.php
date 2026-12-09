@@ -8,15 +8,41 @@ header('X-Content-Type-Options: nosniff');
 header('X-Frame-Options: DENY');
 header('Referrer-Policy: strict-origin-when-cross-origin');
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+header('Vary: Origin');
 
-$method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
+// Secure CORS allowlist (no wildcard '*')
+$allowedOrigins = [
+    'https://wikiarena-ten.vercel.app',
+    'http://localhost:5173',
+];
+
+$envOrigin = getenv('FRONTEND_ORIGIN');
+if (is_string($envOrigin)) {
+    $envOrigin = trim($envOrigin);
+    if ($envOrigin !== '' && $envOrigin !== '*' && !in_array($envOrigin, $allowedOrigins, true)) {
+        $allowedOrigins[] = $envOrigin;
+    }
+}
+
+$requestOrigin = $_SERVER['HTTP_ORIGIN'] ?? '';
+if ($requestOrigin !== '' && in_array($requestOrigin, $allowedOrigins, true)) {
+    header('Access-Control-Allow-Origin: ' . $requestOrigin);
+    header('Access-Control-Allow-Credentials: true');
+    header('Access-Control-Allow-Methods: GET, HEAD, OPTIONS');
+    header('Access-Control-Allow-Headers: Content-Type, X-CSRF-Token');
+    header('Access-Control-Max-Age: 86400');
+}
+
+$method = strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET');
 
 if ($method === 'OPTIONS') {
+    header('Allow: GET, HEAD, OPTIONS');
     http_response_code(204);
     exit;
 }
 
 if ($method !== 'GET' && $method !== 'HEAD') {
+    header('Allow: GET, HEAD, OPTIONS');
     http_response_code(405);
     echo json_encode([
         'status' => 'error',
@@ -39,8 +65,11 @@ if ($method === 'HEAD') {
 
 if ($isHealth) {
     echo json_encode([
-        'status' => 'healthy',
+        'status' => 'ok',
         'service' => 'WikiArena Backend API',
+        'checks' => [
+            'php' => 'ok',
+        ],
         'timestamp' => gmdate('c'),
     ]);
     exit;
