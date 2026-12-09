@@ -1,3 +1,5 @@
+const API_BASE = (import.meta.env.VITE_API_URL || '/api').replace(/\/$/, '');
+
 let csrfToken = '';
 
 export function setCsrfToken(token) {
@@ -11,7 +13,7 @@ async function request(path, options = {}) {
     headers['X-CSRF-Token'] = csrfToken;
   }
 
-  const res = await fetch(`/api${path}`, {
+  const res = await fetch(`${API_BASE}${path}`, {
     credentials: 'include',
     ...options,
     headers: {
