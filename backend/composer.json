@@ -1,0 +1,14 @@
+{
+  "name": "wikiarena/backend",
+  "description": "WikiArena (EsportWiki) PHP Native Backend API",
+  "type": "project",
+  "require": {
+    "php": ">=8.2",
+    "ext-pdo": "*",
+    "ext-pdo_mysql": "*",
+    "ext-mbstring": "*",
+    "ext-dom": "*",
+    "ext-fileinfo": "*",
+    "ext-json": "*"
+  }
+}
