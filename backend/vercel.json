@@ -1,6 +1,10 @@
 {
     "rewrites": [
         {
+            "source": "/api/uploads/:path*",
+            "destination": "https://tugas-kdpl.ethiodeploy.app/uploads/:path*"
+        },
+        {
             "source": "/(.*)",
             "destination": "/index.html"
         }
