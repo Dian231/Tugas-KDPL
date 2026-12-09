@@ -13,6 +13,26 @@ $rawContent = (string)($input['content'] ?? '');
 $statusRequested = trim((string)($input['status'] ?? 'pending'));
 
 if ($statusRequested === 'published' && ($current['role'] ?? '') !== 'admin') {
+    log_security_event(
+        'privilege_escalation_attempt',
+        'critical',
+        (int)$current['id'],
+        $current['email'] ?? null,
+        "User {$current['email']} mencoba menerbitkan revisi artikel #$article_id secara langsung.",
+        '/api/submit_update.php',
+        'Blocked',
+        $current['name'] ?? null
+    );
+    create_security_alert(
+        db(),
+        'privilege_escalation_attempt',
+        'Percobaan Eskalasi Hak Akses pada Revisi Artikel',
+        "Akun {$current['email']} mencoba memaksa status 'published' pada submit_update.php.",
+        'critical',
+        $_SERVER['REMOTE_ADDR'] ?? null,
+        (int)$current['id'],
+        $current['name'] ?? null
+    );
     respond(403, ['error' => 'Akses ditolak. User tidak dapat menerbitkan revisi secara langsung.']);
 }
 
@@ -54,6 +74,16 @@ log_activity(
     $title,
     'Usulan revisi artikel #' . $article_id . ' (' . $game . ') oleh ' . $current['name'] . ' menunggu persetujuan admin.',
     'Menunggu Persetujuan'
+);
+log_security_event(
+    'user_revision_submit',
+    'low',
+    (int)$current['id'],
+    $current['email'] ?? null,
+    "User {$current['email']} mengajukan revisi #$submissionId untuk artikel #$article_id ('$title').",
+    '/api/submit_update.php',
+    'Success',
+    $current['name'] ?? null
 );
 
 respond(201, [

@@ -32,5 +32,15 @@ log_activity(
     'Catatan koreksi untuk penulis: ' . $note,
     'Perlu Revisi'
 );
+log_security_event(
+    'admin_revision_request',
+    'low',
+    (int)$admin['id'],
+    $admin['email'] ?? null,
+    "Admin meminta revisi untuk pengajuan #$update_id ('{$update['title']}').",
+    '/api/request_revision.php',
+    'Success',
+    $admin['name'] ?? null
+);
 
 respond(200, ['message' => 'Catatan permintaan revisi telah berhasil dikirim ke penulis.']);

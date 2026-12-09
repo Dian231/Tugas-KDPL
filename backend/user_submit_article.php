@@ -8,6 +8,26 @@ $input = json_input();
 $requestedStatus = trim($input['status'] ?? 'pending');
 
 if ($requestedStatus === 'published' && $user['role'] !== 'admin') {
+    log_security_event(
+        'privilege_escalation_attempt',
+        'critical',
+        (int)$user['id'],
+        $user['email'] ?? null,
+        "User {$user['email']} mencoba menerbitkan artikel secara langsung (status='published').",
+        '/api/user_submit_article.php',
+        'Blocked',
+        $user['name'] ?? null
+    );
+    create_security_alert(
+        db(),
+        'privilege_escalation_attempt',
+        'Percobaan Eskalasi Hak Akses (Publikasi Langsung)',
+        "Akun {$user['email']} mencoba memaksa status 'published' pada user_submit_article.php.",
+        'critical',
+        $_SERVER['REMOTE_ADDR'] ?? null,
+        (int)$user['id'],
+        $user['name'] ?? null
+    );
     respond(403, ['error' => 'Akses ditolak. User tidak memiliki hak untuk menerbitkan artikel secara langsung; artikel harus disetujui admin.']);
 }
 
@@ -68,6 +88,26 @@ if ($requestedStatus === 'draft') {
         $check->execute([$draftId]);
         $existing = $check->fetch();
         if (!$existing || (int)$existing['user_id'] !== (int)$user['id']) {
+            log_security_event(
+                'idor_attempt',
+                'high',
+                (int)$user['id'],
+                $user['email'] ?? null,
+                "Percobaan IDOR: User {$user['email']} mencoba mengubah draft #$draftId milik pengguna lain atau tidak valid.",
+                '/api/user_submit_article.php',
+                'Blocked',
+                $user['name'] ?? null
+            );
+            create_security_alert(
+                $db,
+                'idor_attempt',
+                'Percobaan IDOR pada Draft Artikel',
+                "User {$user['email']} mencoba mengakses/mengedit draft #$draftId bukan miliknya.",
+                'high',
+                $_SERVER['REMOTE_ADDR'] ?? null,
+                (int)$user['id'],
+                $user['name'] ?? null
+            );
             respond(403, ['error' => 'Draft tidak ditemukan atau bukan milik Anda.']);
         }
         $slug = unique_article_slug($db, $title, $draftId);
@@ -109,6 +149,16 @@ log_activity(
     $title,
     'Artikel baru kategori ' . $game . ' dikirim oleh ' . $user['name'] . ' untuk ditinjau admin.',
     'Menunggu Persetujuan'
+);
+log_security_event(
+    'user_article_submit',
+    'low',
+    (int)$user['id'],
+    $user['email'] ?? null,
+    "User {$user['email']} mengirim artikel baru #$submissionId ('$title') untuk persetujuan admin.",
+    '/api/user_submit_article.php',
+    'Success',
+    $user['name'] ?? null
 );
 
 respond(201, [

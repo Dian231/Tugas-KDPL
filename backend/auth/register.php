@@ -15,7 +15,20 @@ $check = db()->prepare('SELECT id FROM users WHERE email = ?');
 $check->execute([$email]);
 if ($check->fetch()) respond(409, ['error' => 'Email sudah terdaftar.']);
 
-$stmt = db()->prepare('INSERT INTO users (name, email, password_hash, role) VALUES (?, ?, ?, "visitor")');
+$db = db();
+$stmt = $db->prepare('INSERT INTO users (name, email, password_hash, role) VALUES (?, ?, ?, "visitor")');
 $stmt->execute([$name, $email, password_hash($password, PASSWORD_DEFAULT)]);
+$newUserId = (int)$db->lastInsertId();
+
+log_security_event(
+    'account_registered',
+    'low',
+    $newUserId,
+    $email,
+    "Registrasi akun baru berhasil untuk $name ($email) dengan role visitor.",
+    '/api/auth/register.php',
+    'Success',
+    $name
+);
 
 respond(201, ['message' => 'Akun berhasil dibuat. Silakan login.']);

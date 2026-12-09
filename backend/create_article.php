@@ -111,6 +111,17 @@ if ($status === 'published') {
     $msg = 'Artikel berhasil disimpan sebagai draft.';
 }
 
+log_security_event(
+    'admin_article_create',
+    'low',
+    (int)$admin['id'],
+    $admin['email'] ?? null,
+    "Admin membuat artikel #$newArticleId ('$title', status: $status).",
+    '/api/create_article.php',
+    'Success',
+    $admin['name'] ?? null
+);
+
 respond(201, [
     'message' => $msg,
     'article' => [

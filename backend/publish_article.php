@@ -32,6 +32,16 @@ log_activity(
     'Artikel kategori ' . $article['game'] . ' dipublikasikan ke halaman utama.',
     'Berhasil'
 );
+log_security_event(
+    'admin_article_publish',
+    'low',
+    (int)$admin['id'],
+    $admin['email'] ?? null,
+    "Admin menerbitkan artikel #$id ('{$article['title']}').",
+    '/api/publish_article.php',
+    'Success',
+    $admin['name'] ?? null
+);
 
 respond(200, [
     'message' => 'Artikel berhasil diterbitkan dan tampil di halaman utama.',

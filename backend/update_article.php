@@ -109,6 +109,17 @@ log_activity(
     'Berhasil'
 );
 
+log_security_event(
+    'admin_article_update',
+    'low',
+    (int)$admin['id'],
+    $admin['email'] ?? null,
+    "Admin memperbarui artikel #$id ('$title', status: $status).",
+    '/api/update_article.php',
+    'Success',
+    $admin['name'] ?? null
+);
+
 respond(200, [
     'message' => $isPublishing ? 'Artikel berhasil diterbitkan ke halaman utama.' : 'Perubahan artikel berhasil disimpan.',
     'article' => [

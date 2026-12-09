@@ -53,6 +53,16 @@ log_activity(
     'Artikel disetujui untuk kategori ' . $update['game'] . ' dan langsung diterbitkan ke portal publik.',
     'Berhasil'
 );
+log_security_event(
+    'admin_article_approve',
+    'low',
+    (int)$admin['id'],
+    $admin['email'] ?? null,
+    "Admin menyetujui pengajuan/revisi #$update_id ('{$update['title']}').",
+    '/api/approve_update.php',
+    'Success',
+    $admin['name'] ?? null
+);
 
 respond(200, [
     'message' => 'Artikel berhasil disetujui dan langsung diterbitkan ke halaman utama.',

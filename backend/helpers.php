@@ -14,8 +14,43 @@ header("Content-Security-Policy: default-src 'none'; frame-ancestors 'none'");
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'OPTIONS') { http_response_code(204); exit; }
 
 if (PHP_SAPI !== 'cli') {
-    session_set_cookie_params(['httponly' => true, 'samesite' => 'Lax']);
+    $isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+        || (isset($_SERVER['SERVER_PORT']) && (int)$_SERVER['SERVER_PORT'] === 443);
+    session_set_cookie_params([
+        'lifetime' => 0,
+        'path' => '/',
+        'httponly' => true,
+        'secure' => $isHttps,
+        'samesite' => 'Lax',
+    ]);
     session_start();
+
+    $sessionIdleTimeout = 1800;
+    if (isset($_SESSION['user'])) {
+        if (isset($_SESSION['last_activity']) && (time() - (int)$_SESSION['last_activity']) > $sessionIdleTimeout) {
+            $expiredUser = $_SESSION['user'];
+            $_SESSION = [];
+            if (ini_get('session.use_cookies')) {
+                $p = session_get_cookie_params();
+                setcookie(session_name(), '', time() - 42000, $p['path'], $p['domain'], $p['secure'], $p['httponly']);
+            }
+            session_destroy();
+            session_start();
+            $_SESSION['session_expired_notice'] = true;
+            log_security_event(
+                'session_expired',
+                'medium',
+                isset($expiredUser['id']) ? (int)$expiredUser['id'] : null,
+                $expiredUser['email'] ?? null,
+                'Sesi pengguna kedaluwarsa karena tidak aktif lebih dari 30 menit.',
+                $_SERVER['REQUEST_URI'] ?? null,
+                'Blocked',
+                $expiredUser['name'] ?? null
+            );
+        } else {
+            $_SESSION['last_activity'] = time();
+        }
+    }
 }
 
 function db(): PDO {
@@ -46,7 +81,19 @@ function current_user(): ?array {
 
 function require_auth(): array {
     $u = current_user();
-    if (!$u) respond(401, ['error' => 'Belum login. Silakan login terlebih dahulu.']);
+    if (!$u) {
+        $endpoint = $_SERVER['REQUEST_URI'] ?? 'unknown';
+        $hasCookie = !empty($_COOKIE[session_name()]);
+        if (!empty($_SESSION['session_expired_notice'])) {
+            unset($_SESSION['session_expired_notice']);
+            log_security_event('invalid_session', 'medium', null, null, 'Percobaan akses menggunakan sesi yang telah kedaluwarsa.', $endpoint, 'Blocked');
+        } elseif ($hasCookie) {
+            log_security_event('invalid_session', 'medium', null, null, 'Percobaan akses menggunakan session cookie yang tidak valid atau sudah diinvalidasi.', $endpoint, 'Blocked');
+        } else {
+            log_security_event('unauthorized_access', 'medium', null, null, 'Guest mencoba mengakses endpoint yang memerlukan autentikasi.', $endpoint, 'Blocked');
+        }
+        respond(401, ['error' => 'Belum login. Silakan login terlebih dahulu.']);
+    }
     return $u;
 }
 
@@ -74,6 +121,18 @@ function verify_csrf(): void {
     $sessionToken = $_SESSION['csrf_token'] ?? '';
     $headerToken = $_SERVER['HTTP_X_CSRF_TOKEN'] ?? '';
     if ($sessionToken === '' || $headerToken === '' || !hash_equals($sessionToken, $headerToken)) {
+        $u = current_user();
+        $endpoint = $_SERVER['REQUEST_URI'] ?? 'unknown';
+        log_security_event(
+            'csrf_validation_failed',
+            'high',
+            $u ? (int)$u['id'] : null,
+            $u['email'] ?? null,
+            'Validasi token CSRF gagal pada request ' . ($_SERVER['REQUEST_METHOD'] ?? 'POST') . '.',
+            $endpoint,
+            'Blocked',
+            $u['name'] ?? null
+        );
         respond(403, ['error' => 'Token keamanan (CSRF) tidak valid. Silakan muat ulang halaman.']);
     }
 }
@@ -486,7 +545,21 @@ function log_login_attempt(PDO $db, ?int $userId, string $email, string $role, s
 }
 
 /**
- * Ensure security_events table exists
+ * Sanitize text written into logs to prevent Log Injection (strip CR/LF/null/control chars).
+ */
+function sanitize_log_text(?string $val, int $maxLen = 300): ?string {
+    if ($val === null) return null;
+    $clean = str_replace(["\r", "\n", "\0"], ' ', $val);
+    $clean = preg_replace('/[\x00-\x1F\x7F]/u', '', $clean) ?? '';
+    $clean = trim($clean);
+    if ($maxLen > 0 && mb_strlen($clean, 'UTF-8') > $maxLen) {
+        $clean = mb_substr($clean, 0, $maxLen, 'UTF-8');
+    }
+    return $clean;
+}
+
+/**
+ * Ensure security_events, security_alerts, and blocked_ips tables exist non-destructively
  */
 function ensure_security_schema(PDO $db): void {
     static $checked = false;
@@ -498,7 +571,10 @@ function ensure_security_schema(PDO $db): void {
                 id INT AUTO_INCREMENT PRIMARY KEY,
                 event_type VARCHAR(100) NOT NULL,
                 severity ENUM('info','warning','critical') NOT NULL DEFAULT 'info',
+                threat_level ENUM('low','medium','high','critical') NOT NULL DEFAULT 'low',
+                event_status ENUM('Success','Failed','Blocked','Suspicious') NOT NULL DEFAULT 'Success',
                 user_id INT NULL,
+                username VARCHAR(120) NULL,
                 user_email VARCHAR(150) NULL,
                 ip_address VARCHAR(45) NULL,
                 user_agent VARCHAR(300) NULL,
@@ -510,8 +586,56 @@ function ensure_security_schema(PDO $db): void {
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 INDEX idx_created (created_at),
                 INDEX idx_severity (severity),
+                INDEX idx_threat (threat_level),
+                INDEX idx_event_status (event_status),
                 INDEX idx_status (status),
-                INDEX idx_event_type (event_type)
+                INDEX idx_event_type (event_type),
+                INDEX idx_ip (ip_address)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+        ");
+
+        $cols = $db->query("SHOW COLUMNS FROM security_events")->fetchAll(PDO::FETCH_COLUMN);
+        if (!in_array('username', $cols, true)) {
+            $db->exec("ALTER TABLE security_events ADD COLUMN username VARCHAR(120) NULL AFTER user_id");
+        }
+        if (!in_array('threat_level', $cols, true)) {
+            $db->exec("ALTER TABLE security_events ADD COLUMN threat_level ENUM('low','medium','high','critical') NOT NULL DEFAULT 'low' AFTER severity");
+        }
+        if (!in_array('event_status', $cols, true)) {
+            $db->exec("ALTER TABLE security_events ADD COLUMN event_status ENUM('Success','Failed','Blocked','Suspicious') NOT NULL DEFAULT 'Success' AFTER threat_level");
+        }
+
+        $db->exec("
+            CREATE TABLE IF NOT EXISTS security_alerts (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                alert_type VARCHAR(100) NOT NULL,
+                title VARCHAR(200) NOT NULL,
+                description TEXT NULL,
+                threat_level ENUM('low','medium','high','critical') NOT NULL DEFAULT 'medium',
+                ip_address VARCHAR(45) NULL,
+                user_id INT NULL,
+                username VARCHAR(150) NULL,
+                status ENUM('open','acknowledged','resolved') NOT NULL DEFAULT 'open',
+                resolved_by INT NULL,
+                resolved_at TIMESTAMP NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                INDEX idx_alert_created (created_at),
+                INDEX idx_alert_threat (threat_level),
+                INDEX idx_alert_status (status),
+                INDEX idx_alert_ip (ip_address)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+        ");
+
+        $db->exec("
+            CREATE TABLE IF NOT EXISTS blocked_ips (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                ip_address VARCHAR(45) NOT NULL,
+                reason VARCHAR(255) NOT NULL,
+                failed_attempts INT NOT NULL DEFAULT 0,
+                blocked_until TIMESTAMP NOT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                INDEX idx_blocked_ip (ip_address),
+                INDEX idx_blocked_until (blocked_until)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
         ");
     } catch (Exception $e) {
@@ -520,57 +644,268 @@ function ensure_security_schema(PDO $db): void {
 }
 
 /**
- * Log a security event (unauthorized access, attack indicators, etc.)
- * Never store passwords or session tokens.
+ * Map normalized threat level (low|medium|high|critical) to legacy severity (info|warning|critical)
+ */
+function normalize_threat_and_severity(string $level): array {
+    $l = strtolower(trim($level));
+    if ($l === 'info') $l = 'low';
+    if ($l === 'warning') $l = 'medium';
+    if (!in_array($l, ['low', 'medium', 'high', 'critical'], true)) {
+        $l = 'low';
+    }
+    $legacy = match ($l) {
+        'critical' => 'critical',
+        'high', 'medium' => 'warning',
+        default => 'info',
+    };
+    return [$l, $legacy];
+}
+
+/**
+ * Log a centralized security event (never store passwords, CSRF tokens, or session IDs).
  */
 function log_security_event(
     string $eventType,
-    string $severity,
+    string $threatOrSeverity,
     ?int $userId,
     ?string $userEmail,
     string $details,
-    ?string $endpoint = null
+    ?string $endpoint = null,
+    string $eventStatus = 'Success',
+    ?string $username = null
 ): void {
     try {
         $db = db();
         ensure_security_schema($db);
-        $ip = $_SERVER['REMOTE_ADDR'] ?? null;
-        $ua = substr($_SERVER['HTTP_USER_AGENT'] ?? '', 0, 300);
+        [$threatLevel, $legacySeverity] = normalize_threat_and_severity($threatOrSeverity);
+        if (!in_array($eventStatus, ['Success', 'Failed', 'Blocked', 'Suspicious'], true)) {
+            $eventStatus = 'Success';
+        }
+        $ip = sanitize_log_text($_SERVER['REMOTE_ADDR'] ?? null, 45);
+        $ua = sanitize_log_text($_SERVER['HTTP_USER_AGENT'] ?? '', 300);
+        $safeDetails = sanitize_log_text($details, 1000);
+        $safeEndpoint = sanitize_log_text($endpoint ?? ($_SERVER['REQUEST_URI'] ?? null), 255);
+        $safeEmail = sanitize_log_text($userEmail, 150);
+        $safeUsername = sanitize_log_text($username ?? $userEmail, 120);
+
         $stmt = $db->prepare(
-            'INSERT INTO security_events (event_type, severity, user_id, user_email, ip_address, user_agent, details, endpoint)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+            'INSERT INTO security_events (event_type, severity, threat_level, event_status, user_id, username, user_email, ip_address, user_agent, details, endpoint)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
         );
-        $stmt->execute([$eventType, $severity, $userId, $userEmail, $ip, $ua, $details, $endpoint]);
+        $stmt->execute([
+            sanitize_log_text($eventType, 100),
+            $legacySeverity,
+            $threatLevel,
+            $eventStatus,
+            $userId,
+            $safeUsername,
+            $safeEmail,
+            $ip,
+            $ua,
+            $safeDetails,
+            $safeEndpoint
+        ]);
     } catch (Exception $e) {
         error_log('log_security_event error: ' . $e->getMessage());
     }
 }
 
 /**
- * Enhanced require_role that also logs unauthorized access attempts
+ * Create a deduplicated security alert for suspicious or critical threats.
+ */
+function create_security_alert(
+    PDO $db,
+    string $alertType,
+    string $title,
+    string $description,
+    string $threatLevel,
+    ?string $ip = null,
+    ?int $userId = null,
+    ?string $username = null
+): void {
+    try {
+        ensure_security_schema($db);
+        [$normThreat] = normalize_threat_and_severity($threatLevel);
+        $safeIp = sanitize_log_text($ip ?? ($_SERVER['REMOTE_ADDR'] ?? null), 45);
+
+        $dupStmt = $db->prepare(
+            "SELECT id FROM security_alerts
+             WHERE alert_type = ? AND COALESCE(ip_address, '') = COALESCE(?, '')
+               AND status = 'open' AND created_at >= NOW() - INTERVAL 10 MINUTE
+             LIMIT 1"
+        );
+        $dupStmt->execute([$alertType, $safeIp]);
+        if ($dupStmt->fetch()) {
+            return;
+        }
+
+        $ins = $db->prepare(
+            'INSERT INTO security_alerts (alert_type, title, description, threat_level, ip_address, user_id, username)
+             VALUES (?, ?, ?, ?, ?, ?, ?)'
+        );
+        $ins->execute([
+            sanitize_log_text($alertType, 100),
+            sanitize_log_text($title, 200),
+            sanitize_log_text($description, 1000),
+            $normThreat,
+            $safeIp,
+            $userId,
+            sanitize_log_text($username, 150)
+        ]);
+    } catch (Exception $e) {
+        error_log('create_security_alert error: ' . $e->getMessage());
+    }
+}
+
+/**
+ * Check whether an IP address is currently temporarily blocked.
+ */
+function is_ip_blocked(PDO $db, string $ip): ?array {
+    try {
+        ensure_security_schema($db);
+        $stmt = $db->prepare('SELECT id, reason, failed_attempts, blocked_until FROM blocked_ips WHERE ip_address = ? AND blocked_until > NOW() ORDER BY blocked_until DESC LIMIT 1');
+        $stmt->execute([$ip]);
+        $row = $stmt->fetch();
+        return $row ?: null;
+    } catch (Exception $e) {
+        return null;
+    }
+}
+
+/**
+ * Evaluate failed login thresholds and trigger alerts / temporary IP block when thresholds are exceeded.
+ * Rules: 3 fails/5m => Medium, 5 fails/5m => High, 10 fails/10m => Critical + 15-min temporary IP block.
+ */
+function evaluate_login_threats(PDO $db, string $ip, string $email, ?int $userId = null): void {
+    try {
+        ensure_security_schema($db);
+        ensure_analytics_schema($db);
+
+        $stmt5 = $db->prepare(
+            "SELECT COUNT(*) FROM login_logs
+             WHERE status = 'failed' AND ip_address = ? AND created_at >= NOW() - INTERVAL 5 MINUTE"
+        );
+        $stmt5->execute([$ip]);
+        $fails5m = (int)$stmt5->fetchColumn();
+
+        $stmt10 = $db->prepare(
+            "SELECT COUNT(*) FROM login_logs
+             WHERE status = 'failed' AND ip_address = ? AND created_at >= NOW() - INTERVAL 10 MINUTE"
+        );
+        $stmt10->execute([$ip]);
+        $fails10m = (int)$stmt10->fetchColumn();
+
+        if ($fails10m >= 10) {
+            log_security_event(
+                'brute_force_indicator',
+                'critical',
+                $userId,
+                $email,
+                "Indikator Brute Force: $fails10m percobaan login gagal dalam 10 menit dari IP $ip. IP diblokir sementara 15 menit.",
+                '/api/auth/login.php',
+                'Blocked',
+                $email
+            );
+            create_security_alert(
+                $db,
+                'brute_force_indicator',
+                'Indikator Serangan Brute Force Terdeteksi',
+                "IP $ip melakukan $fails10m percobaan login gagal dalam 10 menit terakhir (target: $email). Pemblokiran sementara 15 menit diaktifkan.",
+                'critical',
+                $ip,
+                $userId,
+                $email
+            );
+            if (!is_ip_blocked($db, $ip)) {
+                $blk = $db->prepare('INSERT INTO blocked_ips (ip_address, reason, failed_attempts, blocked_until) VALUES (?, ?, ?, DATE_ADD(NOW(), INTERVAL 15 MINUTE))');
+                $blk->execute([$ip, "Brute force threshold ($fails10m percobaan gagal dalam 10 menit)", $fails10m]);
+            }
+        } elseif ($fails5m >= 5) {
+            log_security_event(
+                'repeated_failed_login',
+                'high',
+                $userId,
+                $email,
+                "Repeated Failed Login: $fails5m percobaan login gagal dalam 5 menit dari IP $ip (target: $email).",
+                '/api/auth/login.php',
+                'Suspicious',
+                $email
+            );
+            create_security_alert(
+                $db,
+                'repeated_failed_login',
+                'Percobaan Login Gagal Berulang (High)',
+                "IP $ip mencatat $fails5m kali login gagal dalam 5 menit terakhir pada akun $email.",
+                'high',
+                $ip,
+                $userId,
+                $email
+            );
+        } elseif ($fails5m >= 3) {
+            log_security_event(
+                'failed_login_threshold',
+                'medium',
+                $userId,
+                $email,
+                "Failed Login berulang: $fails5m percobaan gagal dalam 5 menit dari IP $ip (target: $email).",
+                '/api/auth/login.php',
+                'Suspicious',
+                $email
+            );
+            create_security_alert(
+                $db,
+                'failed_login_threshold',
+                'Peringatan Login Gagal Berulang (Medium)',
+                "IP $ip mencatat $fails5m kali login gagal dalam 5 menit terakhir pada akun $email.",
+                'medium',
+                $ip,
+                $userId,
+                $email
+            );
+        }
+    } catch (Exception $e) {
+        error_log('evaluate_login_threats error: ' . $e->getMessage());
+    }
+}
+
+/**
+ * Enhanced require_role that also logs unauthorized access attempts and creates alerts
  */
 function require_role_secure(string $role): array {
     $u = current_user();
     $endpoint = $_SERVER['REQUEST_URI'] ?? 'unknown';
     if (!$u) {
-        log_security_event(
-            'unauthorized_access',
-            'warning',
-            null,
-            null,
-            "Guest attempted to access admin endpoint without authentication",
-            $endpoint
-        );
+        $hasCookie = !empty($_COOKIE[session_name()]);
+        if (!empty($_SESSION['session_expired_notice'])) {
+            unset($_SESSION['session_expired_notice']);
+            log_security_event('invalid_session', 'medium', null, null, 'Percobaan akses endpoint ' . $role . ' menggunakan sesi yang telah kedaluwarsa.', $endpoint, 'Blocked');
+        } elseif ($hasCookie) {
+            log_security_event('invalid_session', 'medium', null, null, 'Percobaan akses endpoint ' . $role . ' dengan session cookie yang tidak valid.', $endpoint, 'Blocked');
+        } else {
+            log_security_event('unauthorized_access', 'high', null, null, "Guest mencoba mengakses endpoint khusus '$role' tanpa autentikasi.", $endpoint, 'Blocked');
+        }
         respond(401, ['error' => 'Belum login.']);
     }
     if ($u['role'] !== $role) {
         log_security_event(
-            'forbidden_access',
-            'warning',
+            'unauthorized_admin_access',
+            'high',
             (int)$u['id'],
             $u['email'] ?? null,
-            "User with role '{$u['role']}' attempted to access '$role'-only endpoint",
-            $endpoint
+            "User dengan role '{$u['role']}' mencoba mengakses endpoint khusus '$role'.",
+            $endpoint,
+            'Blocked',
+            $u['name'] ?? null
+        );
+        create_security_alert(
+            db(),
+            'unauthorized_admin_access',
+            'Percobaan Akses Endpoint Admin Tanpa Izin',
+            "Akun {$u['email']} (role: {$u['role']}) mencoba mengakses endpoint $endpoint.",
+            'high',
+            $_SERVER['REMOTE_ADDR'] ?? null,
+            (int)$u['id'],
+            $u['name'] ?? $u['email'] ?? null
         );
         respond(403, ['error' => 'Akses ditolak.']);
     }

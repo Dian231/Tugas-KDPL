@@ -32,5 +32,15 @@ log_activity(
     'Alasan penolakan: ' . $reason,
     'Ditolak'
 );
+log_security_event(
+    'admin_article_reject',
+    'low',
+    (int)$admin['id'],
+    $admin['email'] ?? null,
+    "Admin menolak pengajuan #$update_id ('{$update['title']}').",
+    '/api/reject_update.php',
+    'Success',
+    $admin['name'] ?? null
+);
 
 respond(200, ['message' => 'Artikel berhasil ditolak.']);
