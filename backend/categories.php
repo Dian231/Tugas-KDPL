@@ -1,5 +1,5 @@
 <?php
-// Publik: daftar kategori artikel dari database MySQL
+
 require_once __DIR__ . '/helpers.php';
 
 $db = db();

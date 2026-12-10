@@ -1,18 +1,10 @@
 /* ---------- Dark Theme Variables ---------- */
 :root {
-<<<<<<< HEAD
   --bg-dark: #1b1c2e;
   --bg-card: #25273c;
   --text-primary: #e0e0e6;
   --text-muted: #a0a1b2;
   --accent: #ff4d00;
-=======
-  --bg-dark: #1b1c2e;          /* charcoal */
-  --bg-card: #25273c;          /* slightly lighter */
-  --text-primary: #e0e0e6;    /* light gray */
-  --text-muted: #a0a1b2;      /* muted text */
-  --accent: #ff4d00;           /* esports orange/red */
->>>>>>> e82ded634d900e64d0c97dd72f3396d9142fd4be
   --danger: #e04c4c;
   --border: #2e2f44;
   --nav-height: 60px;
@@ -115,7 +107,6 @@ form button:disabled { opacity: .6; cursor: wait; }
 
 /* ---------- Admin Specific Overrides ---------- */
 .admin h1 { color: var(--accent); }
-<<<<<<< HEAD
 .admin form button { background: var(--accent); }
 
 /* ---------- Beranda baru ---------- */
@@ -298,6 +289,3 @@ section.narrow .hint { text-align: center; color: var(--text-muted); margin: 1.2
 @media (max-width: 520px) {
   section.wrap.narrow { padding: 1.5rem 1.2rem; }
 }
-=======
-.admin form button { background: var(--accent); }
->>>>>>> e82ded634d900e64d0c97dd72f3396d9142fd4be

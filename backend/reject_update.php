@@ -1,12 +1,13 @@
 <?php
-// Admin rejects a pending article update
+
 require_once __DIR__ . '/helpers.php';
+require_post_method();
 $admin = require_role('admin');
 verify_csrf();
 
 $input = json_input();
 $update_id = $input['update_id'] ?? $input['id'] ?? null;
-$reason = trim($input['reason'] ?? $input['note'] ?? '');
+$reason = sanitize_text_input((string)($input['reason'] ?? $input['note'] ?? ''), 1000);
 
 if (!$update_id) respond(400, ['error' => 'ID artikel tidak ditemukan.']);
 if (empty($reason)) respond(400, ['error' => 'Alasan penolakan wajib diisi.']);
@@ -31,6 +32,16 @@ log_activity(
     $update['title'],
     'Alasan penolakan: ' . $reason,
     'Ditolak'
+);
+log_security_event(
+    'admin_article_reject',
+    'low',
+    (int)$admin['id'],
+    $admin['email'] ?? null,
+    "Admin menolak pengajuan #$update_id ('{$update['title']}').",
+    '/api/reject_update.php',
+    'Success',
+    $admin['name'] ?? null
 );
 
 respond(200, ['message' => 'Artikel berhasil ditolak.']);

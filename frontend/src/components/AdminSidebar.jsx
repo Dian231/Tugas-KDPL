@@ -1,7 +1,6 @@
 import { Link, useLocation } from 'react-router-dom';
 import './AdminSidebar.css';
 
-<<<<<<< HEAD
 const ICONS = {
   dashboard: <><path d="M3 11l9-8 9 8" /><path d="M5 10v10h14V10" /></>,
   plus: <path d="M12 5v14M5 12h14" />,
@@ -40,19 +39,6 @@ export default function AdminSidebar({ open }) {
     { to: '/admin/logs', label: 'Log Aktivitas', icon: 'logs' },
     { to: '/admin/analytics', label: 'Analytics', icon: 'analytics' },
     { to: '/admin/security', label: 'Security Audit', icon: 'security' },
-=======
-export default function AdminSidebar({ open, setOpen }) {
-  // Navigation items with icons
-  const items = [
-    { to: '/admin', label: 'Dashboard', icon: '🏠' },
-    { to: '/admin/create', label: 'Tambah Artikel', icon: '➕' },
-    { to: '/admin/drafts', label: 'Draft Artikel', icon: '📝' },
-    { to: '/admin/pending', label: 'Menunggu Persetujuan', icon: '⏳' },
-    { to: '/admin/published', label: 'Artikel Diterbitkan', icon: '📢' },
-    { to: '/admin/logs', label: 'Log Aktivitas', icon: '📜' },
-    { to: '/admin/analytics', label: 'Analytics', icon: '📊' },
-    { to: '/admin/security', label: 'Security Audit', icon: '🛡️' },
->>>>>>> e82ded634d900e64d0c97dd72f3396d9142fd4be
   ];
 
   const location = useLocation();
@@ -62,18 +48,12 @@ export default function AdminSidebar({ open, setOpen }) {
       <nav className="admin-sidebar__nav">
         <ul>
           {items.map((i) => (
-<<<<<<< HEAD
             <li key={i.to}>
               <Link
                 to={i.to}
                 className={`admin-sidebar__link ${location.pathname === i.to ? 'active' : ''}`}
               >
                 <Icon name={i.icon} />
-=======
-            <li key={i.to} className={location.pathname === i.to ? 'active' : ''}>
-              <Link to={i.to} className="admin-sidebar__link">
-                <span className="admin-sidebar__icon" aria-hidden="true">{i.icon}</span>
->>>>>>> e82ded634d900e64d0c97dd72f3396d9142fd4be
                 {i.label}
               </Link>
             </li>
@@ -82,8 +62,4 @@ export default function AdminSidebar({ open, setOpen }) {
       </nav>
     </aside>
   );
-<<<<<<< HEAD
 }
-=======
-}
->>>>>>> e82ded634d900e64d0c97dd72f3396d9142fd4be

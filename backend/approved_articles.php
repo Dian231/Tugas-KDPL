@@ -1,13 +1,13 @@
 <?php
 require_once __DIR__ . '/helpers.php';
-// Admin only: daftar artikel yang sudah diterbitkan (published) dari tabel articles
+
 require_role('admin');
 
 $db = db();
 ensure_articles_content_schema($db);
 
 $stmt = $db->query('
-    SELECT 
+    SELECT
         a.id,
         a.title,
         a.slug,

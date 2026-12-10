@@ -1,4 +1,5 @@
-// Semua request lewat sini. credentials: 'include' supaya cookie sesi PHP ikut terkirim.
+const API_BASE = (import.meta.env.VITE_API_URL || '/api').replace(/\/$/, '');
+
 let csrfToken = '';
 
 export function setCsrfToken(token) {
@@ -12,7 +13,7 @@ async function request(path, options = {}) {
     headers['X-CSRF-Token'] = csrfToken;
   }
 
-  const res = await fetch(`/api${path}`, {
+  const res = await fetch(`${API_BASE}${path}`, {
     credentials: 'include',
     ...options,
     headers: {
@@ -37,14 +38,12 @@ export const api = {
     request('/auth/register.php', { method: 'POST', body: JSON.stringify({ name, email, password }) }),
   logout: () => request('/auth/logout.php', { method: 'POST' }),
 
-  // Publik
   articles: (category = '') =>
     request(`/articles.php${category ? `?category=${encodeURIComponent(category)}` : ''}`),
   articleDetail: (slug) => request(`/article_detail.php?slug=${encodeURIComponent(slug)}`),
   categories: () => request('/categories.php'),
   adminArea: () => request('/admin_area.php'),
 
-  // Admin CMS Artikel
   adminArticles: (params = {}) => {
     const qs = new URLSearchParams(params).toString();
     return request(`/admin_articles.php${qs ? `?${qs}` : ''}`);
@@ -60,11 +59,9 @@ export const api = {
     return request('/upload_thumbnail.php', { method: 'POST', body: fd });
   },
 
-  // User Contributor Workflow (wajib login)
   userArticles: () => request('/user_articles.php'),
   userSubmitArticle: (data) => request('/user_submit_article.php', { method: 'POST', body: JSON.stringify(data) }),
 
-  // Approval & Audit Trail workflow
   pendingArticles: () => request('/pending_articles.php'),
   approvedArticles: () => request('/approved_articles.php'),
   activityLog: () => request('/activity_log.php'),
@@ -75,17 +72,14 @@ export const api = {
   requestRevision: (data) => request('/request_revision.php', { method: 'POST', body: JSON.stringify(data) }),
   submitUpdate: (data) => request('/submit_update.php', { method: 'POST', body: JSON.stringify(data) }),
 
-  // Website Analytics & Page View Tracking
   recordVisit: (data) => request('/record_visit.php', { method: 'POST', body: JSON.stringify(data) }),
   analytics: (params = {}) => {
     const qs = new URLSearchParams(params).toString();
     return request(`/analytics.php${qs ? '?' + qs : ''}`);
   },
 
-  // Analytics Dashboard – site-wide stats, top articles, users
   analyticsSite: () => request('/analytics_site.php'),
 
-  // Security Audit – events, login history, checklist
   securityAudit: (qs = '') => request(`/security_audit.php${qs}`),
   securityAuditPost: (data) => request('/security_audit.php', { method: 'POST', body: JSON.stringify(data) }),
 };

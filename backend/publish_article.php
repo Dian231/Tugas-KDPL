@@ -1,6 +1,7 @@
 <?php
-// Admin only: Publish a draft or pending article directly
+
 require_once __DIR__ . '/helpers.php';
+require_post_method();
 $admin = require_role('admin');
 verify_csrf();
 
@@ -31,6 +32,16 @@ log_activity(
     $article['title'],
     'Artikel kategori ' . $article['game'] . ' dipublikasikan ke halaman utama.',
     'Berhasil'
+);
+log_security_event(
+    'admin_article_publish',
+    'low',
+    (int)$admin['id'],
+    $admin['email'] ?? null,
+    "Admin menerbitkan artikel #$id ('{$article['title']}').",
+    '/api/publish_article.php',
+    'Success',
+    $admin['name'] ?? null
 );
 
 respond(200, [

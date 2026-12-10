@@ -1,12 +1,13 @@
 <?php
-// Admin requests revision for a pending article
+
 require_once __DIR__ . '/helpers.php';
+require_post_method();
 $admin = require_role('admin');
 verify_csrf();
 
 $input = json_input();
 $update_id = $input['update_id'] ?? $input['id'] ?? null;
-$note = trim($input['note'] ?? $input['reason'] ?? '');
+$note = sanitize_text_input((string)($input['note'] ?? $input['reason'] ?? ''), 1000);
 
 if (!$update_id) respond(400, ['error' => 'ID artikel tidak ditemukan.']);
 if (empty($note)) respond(400, ['error' => 'Catatan revisi untuk penulis wajib diisi.']);
@@ -31,6 +32,16 @@ log_activity(
     $update['title'],
     'Catatan koreksi untuk penulis: ' . $note,
     'Perlu Revisi'
+);
+log_security_event(
+    'admin_revision_request',
+    'low',
+    (int)$admin['id'],
+    $admin['email'] ?? null,
+    "Admin meminta revisi untuk pengajuan #$update_id ('{$update['title']}').",
+    '/api/request_revision.php',
+    'Success',
+    $admin['name'] ?? null
 );
 
 respond(200, ['message' => 'Catatan permintaan revisi telah berhasil dikirim ke penulis.']);

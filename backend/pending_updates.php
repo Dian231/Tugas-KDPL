@@ -1,5 +1,5 @@
 <?php
-// Return pending article updates for admin review
+
 require_once __DIR__ . '/helpers.php';
 $admin = require_role('admin');
 $db = db();

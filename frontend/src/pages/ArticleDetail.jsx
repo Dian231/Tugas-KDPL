@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../AuthContext';
+import { subscribeArticlesUpdated } from '../utils/articleSync';
 import './ArticleDetail.css';
 
 export default function ArticleDetail() {
@@ -11,15 +12,24 @@ export default function ArticleDetail() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  useEffect(() => {
-    setLoading(true);
-    setError('');
+  const loadDetail = useCallback(() => {
     api
       .articleDetail(slug)
-      .then((res) => setArticle(res.article))
+      .then((res) => {
+        setArticle(res.article);
+        setError('');
+      })
       .catch((err) => setError(err.message || 'Artikel tidak ditemukan.'))
       .finally(() => setLoading(false));
   }, [slug]);
+
+  useEffect(() => {
+    setLoading(true);
+    setError('');
+    loadDetail();
+    const unsubscribe = subscribeArticlesUpdated(loadDetail, 5000);
+    return unsubscribe;
+  }, [loadDetail]);
 
   if (loading) {
     return (
@@ -96,6 +106,8 @@ export default function ArticleDetail() {
           <span>Ditulis oleh <strong>{article.author || 'Tim EsportWiki'}</strong></span>
           <span>•</span>
           <time dateTime={article.published_at || article.created_at}>{pubDate}</time>
+          <span>•</span>
+          <span>Diedit {article.edit_count ?? 0} kali</span>
         </div>
       </header>
 
@@ -109,6 +121,7 @@ export default function ArticleDetail() {
         <p className="detail-summary">{article.summary}</p>
       )}
 
+      {/* Konten HTML telah disanitasi di backend melalui sanitize_html() */}
       <div
         className="detail-content-body"
         dangerouslySetInnerHTML={{

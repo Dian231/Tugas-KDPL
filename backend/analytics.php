@@ -1,17 +1,15 @@
 <?php
 require_once __DIR__ . '/helpers.php';
-// Admin only
+
 require_role('admin');
 
 $db = db();
 ensure_analytics_schema($db);
 
-// Parameters: period ('7', '30', '90', or 'custom')
 $period = $_GET['period'] ?? '7';
 $startDate = $_GET['start_date'] ?? '';
 $endDate = $_GET['end_date'] ?? '';
 
-// Determine date boundary
 if ($period === 'custom' && !empty($startDate) && !empty($endDate)) {
     $start = date('Y-m-d', strtotime($startDate));
     $end = date('Y-m-d', strtotime($endDate));
@@ -22,12 +20,11 @@ if ($period === 'custom' && !empty($startDate) && !empty($endDate)) {
     $start = date('Y-m-d', strtotime('-89 days'));
     $end = date('Y-m-d');
 } else {
-    // Default 7 days
+
     $start = date('Y-m-d', strtotime('-6 days'));
     $end = date('Y-m-d');
 }
 
-// 1. CARDS METRICS
 $totalVisitsStmt = $db->query("SELECT COUNT(*) FROM page_views");
 $totalVisits = (int)$totalVisitsStmt->fetchColumn();
 
@@ -40,12 +37,10 @@ $todayVisits = (int)$todayVisitsStmt->fetchColumn();
 $todayLoginsStmt = $db->query("SELECT COUNT(*) FROM login_logs WHERE DATE(created_at) = CURDATE() AND status = 'success'");
 $todayLogins = (int)$todayLoginsStmt->fetchColumn();
 
-// 2. TIMELINE GENERATION (Continuous dates between $start and $end)
 $datesMap = [];
 $curr = strtotime($start);
 $last = strtotime($end);
 
-// Prevent excessive ranges
 if (($last - $curr) > 365 * 86400) {
     $curr = $last - (365 * 86400);
 }
@@ -66,13 +61,12 @@ while ($curr <= $last) {
     $curr = strtotime('+1 day', $curr);
 }
 
-// 3. TRAFFIC TIME-SERIES (Pageviews & Unique Visitors)
 $trafficStmt = $db->prepare("
-    SELECT 
+    SELECT
         DATE(created_at) as visit_date,
         COUNT(*) as total_views,
         COUNT(DISTINCT visitor_id) as unique_users
-    FROM page_views 
+    FROM page_views
     WHERE DATE(created_at) >= ? AND DATE(created_at) <= ?
     GROUP BY DATE(created_at)
     ORDER BY visit_date ASC
@@ -86,15 +80,14 @@ while ($row = $trafficStmt->fetch()) {
     }
 }
 
-// 4. LOGIN ACTIVITY TIME-SERIES (Admin vs Penulis, Success vs Failed)
 $loginStmt = $db->prepare("
-    SELECT 
+    SELECT
         DATE(created_at) as log_date,
         SUM(CASE WHEN role = 'admin' AND status = 'success' THEN 1 ELSE 0 END) as adm_succ,
         SUM(CASE WHEN role != 'admin' AND status = 'success' THEN 1 ELSE 0 END) as auth_succ,
         SUM(CASE WHEN role = 'admin' AND status = 'failed' THEN 1 ELSE 0 END) as adm_fail,
         SUM(CASE WHEN role != 'admin' AND status = 'failed' THEN 1 ELSE 0 END) as auth_fail
-    FROM login_logs 
+    FROM login_logs
     WHERE DATE(created_at) >= ? AND DATE(created_at) <= ?
     GROUP BY DATE(created_at)
     ORDER BY log_date ASC
@@ -112,14 +105,13 @@ while ($row = $loginStmt->fetch()) {
 
 $timeline = array_values($datesMap);
 
-// 5. POPULAR PAGES (Top visited pages)
 $popularStmt = $db->prepare("
-    SELECT 
+    SELECT
         page_url,
         COALESCE(page_title, page_url) as page_title,
         COUNT(*) as visit_count,
         COUNT(DISTINCT visitor_id) as unique_count
-    FROM page_views 
+    FROM page_views
     WHERE DATE(created_at) >= ? AND DATE(created_at) <= ?
     GROUP BY page_url, page_title
     ORDER BY visit_count DESC
@@ -128,7 +120,6 @@ $popularStmt = $db->prepare("
 $popularStmt->execute([$start, $end]);
 $popularRaw = $popularStmt->fetchAll();
 
-// Calculate total views in this period for percentage
 $periodTotalViews = 0;
 foreach ($popularRaw as $p) {
     $periodTotalViews += (int)$p['visit_count'];

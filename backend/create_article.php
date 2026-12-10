@@ -1,29 +1,36 @@
 <?php
-// Admin only: Create a new article (draft, pending, or published)
+
 require_once __DIR__ . '/helpers.php';
+require_post_method();
 $admin = require_role('admin');
 verify_csrf();
 
 $input = json_input();
-$title = trim($input['title'] ?? '');
-$rawSlug = trim($input['slug'] ?? '');
+$title = require_string_field($input, 'title', 'Judul artikel', 200, true);
+$rawSlug = require_string_field($input, 'slug', 'Slug', 220, false);
 $categoryId = isset($input['category_id']) && $input['category_id'] !== '' ? (int)$input['category_id'] : null;
-$game = trim($input['game'] ?? '');
-$authorName = trim($input['author_name'] ?? $admin['name'] ?? 'Admin');
-$thumbnail = trim($input['thumbnail'] ?? '');
-$summary = trim($input['summary'] ?? ($input['excerpt'] ?? ''));
-$rawContent = $input['content'] ?? '';
-$status = trim($input['status'] ?? 'published');
+$game = require_string_field($input, 'game', 'Game/Kategori', 80, false);
+$authorName = require_string_field($input, 'author_name', 'Nama penulis', 120, false);
+if ($authorName === '') {
+    $authorName = (string)($admin['name'] ?? 'Admin');
+}
+$thumbnail = (isset($input['thumbnail']) && is_string($input['thumbnail'])) ? trim($input['thumbnail']) : '';
+$summary = require_string_field($input, 'summary', 'Ringkasan artikel', 2000, false);
+if ($summary === '' && isset($input['excerpt'])) {
+    $summary = require_string_field($input, 'excerpt', 'Ringkasan artikel', 2000, false);
+}
+if (isset($input['content']) && !is_string($input['content'])) {
+    respond(422, ['error' => 'Isi artikel harus berupa teks.']);
+}
+$rawContent = (string)($input['content'] ?? '');
+$status = is_string($input['status'] ?? 'published') ? trim((string)($input['status'] ?? 'published')) : 'published';
 
 if (!in_array($status, ['draft', 'pending', 'published'], true)) {
     $status = 'draft';
 }
 
-if ($title === '') {
-    respond(400, ['error' => 'Judul artikel wajib diisi.']);
-}
-
 $content = sanitize_html($rawContent);
+audit_prompt_injection_pattern($title . "\n" . $summary . "\n" . $content, 'create_article');
 if ($summary === '' && $content === '') {
     respond(400, ['error' => 'Ringkasan atau isi artikel wajib diisi.']);
 }
@@ -36,15 +43,11 @@ if ($content === '') {
     $content = '<p>' . htmlspecialchars($summary, ENT_QUOTES, 'UTF-8') . '</p>';
 }
 
-// Validate thumbnail URL if provided
-if ($thumbnail !== '' && !preg_match('#^(https?://|/api/uploads/|uploads/)#i', $thumbnail)) {
-    respond(400, ['error' => 'URL thumbnail tidak valid.']);
-}
+$thumbnail = validate_and_resolve_thumbnail($thumbnail);
 
 $db = db();
 ensure_articles_content_schema($db);
 
-// Resolve category_id and game name
 if ($categoryId !== null) {
     $cStmt = $db->prepare('SELECT id, name FROM categories WHERE id = ? LIMIT 1');
     $cStmt->execute([$categoryId]);
@@ -111,6 +114,17 @@ if ($status === 'published') {
     );
     $msg = 'Artikel berhasil disimpan sebagai draft.';
 }
+
+log_security_event(
+    'admin_article_create',
+    'low',
+    (int)$admin['id'],
+    $admin['email'] ?? null,
+    "Admin membuat artikel #$newArticleId ('$title', status: $status).",
+    '/api/create_article.php',
+    'Success',
+    $admin['name'] ?? null
+);
 
 respond(201, [
     'message' => $msg,

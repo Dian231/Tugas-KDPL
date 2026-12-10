@@ -2,7 +2,6 @@ import { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../AuthContext';
 
-// Satu komponen, dua portal: portal="visitor" atau portal="admin"
 export default function Login({ portal }) {
   const isAdmin = portal === 'admin';
   const { login } = useAuth();

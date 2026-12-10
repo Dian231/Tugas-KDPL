@@ -12,14 +12,12 @@ import AdminSecurityAudit from './pages/AdminSecurityAudit';
 import VisitorDashboard from './pages/VisitorDashboard';
 import UserContributeForm from './pages/UserContributeForm';
 
-// Global Navbar component (used for non-admin pages)
 import Navbar from './components/Navbar';
 
 function App() {
   const location = useLocation();
   const isAdminPath = location.pathname.startsWith('/admin');
 
-  // Track page visits automatically for analytics
   useEffect(() => {
     const getPageTitle = (path) => {
       if (path === '/') return 'Beranda';

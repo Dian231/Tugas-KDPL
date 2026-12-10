@@ -1,16 +1,27 @@
 <?php
-// Endpoint to record user/admin activities
+
 require_once __DIR__ . '/helpers.php';
-$current = current_user();
-if (!$current) respond(401, ['error' => 'Belum login.']);
+require_post_method();
+$current = require_auth();
+verify_csrf();
 
 $input = json_input();
-$type = $input['activity_type'] ?? 'Aktivitas Pengguna';
-$title = $input['article_title'] ?? '-';
-$details = $input['details'] ?? ($input['action'] ?? $type);
-$status = $input['status'] ?? 'Berhasil';
-$action = $input['action'] ?? ($type . ($title && $title !== '-' ? ': "' . $title . '"' : ''));
+$title = require_string_field($input, 'article_title', 'Judul artikel', 255, false);
+if ($title === '') {
+    $title = '-';
+}
+$details = require_string_field($input, 'details', 'Detail aktivitas', 1000, false);
+$action = require_string_field($input, 'action', 'Aksi', 255, false);
 
-log_activity($current['id'], $action, $type, $title, $details, $status);
+$lockedType = 'Aktivitas Klien';
+$lockedStatus = 'Berhasil';
+if ($action === '') {
+    $action = $lockedType . ($title !== '-' ? ': "' . $title . '"' : '');
+}
+if ($details === '') {
+    $details = $action;
+}
+
+log_activity((int)$current['id'], $action, $lockedType, $title, $details, $lockedStatus);
 
 respond(201, ['message' => 'Aktivitas berhasil dicatat.']);

@@ -1,6 +1,6 @@
 <?php
 require_once __DIR__ . '/helpers.php';
-require_role('admin');
+$admin = require_role('admin');
 
 $db = db();
 ensure_security_schema($db);
@@ -8,11 +8,9 @@ ensure_analytics_schema($db);
 
 $method = $_SERVER['REQUEST_METHOD'];
 
-// --- POST: mark a security event as handled ---
 if ($method === 'POST') {
     verify_csrf();
     $in = json_input();
-    $admin = current_user();
     $id = isset($in['id']) ? (int)$in['id'] : 0;
     $action = $in['action'] ?? 'handle';
 
@@ -25,37 +23,125 @@ if ($method === 'POST') {
         respond(200, ['success' => true]);
     }
 
+    if ($action === 'resolve_alert') {
+        $stmt = $db->prepare("UPDATE security_alerts SET status='resolved', resolved_by=?, resolved_at=NOW() WHERE id=?");
+        $stmt->execute([$admin['id'], $id]);
+        log_activity((int)$admin['id'], "Menyelesaikan security alert #$id", 'Security Audit', null, null, 'Berhasil');
+        respond(200, ['success' => true]);
+    }
+
+    if ($action === 'unblock_ip') {
+        $stmt = $db->prepare("UPDATE blocked_ips SET blocked_until = NOW() WHERE id = ?");
+        $stmt->execute([$id]);
+        log_activity((int)$admin['id'], "Membuka blokir IP #$id", 'Security Audit', null, null, 'Berhasil');
+        respond(200, ['success' => true]);
+    }
+
     respond(422, ['error' => 'Aksi tidak dikenal.']);
 }
 
-// --- GET: fetch security events, login history, checklist, overview ---
 $section = $_GET['section'] ?? 'events';
 
+if ($section === 'overview') {
+    $totalEvents = (int)$db->query("SELECT COUNT(*) FROM security_events")->fetchColumn();
+    $totalSuccessLogins = (int)$db->query("SELECT COUNT(*) FROM login_logs WHERE status = 'success'")->fetchColumn();
+    $totalFailedLogins = (int)$db->query("SELECT COUNT(*) FROM login_logs WHERE status = 'failed'")->fetchColumn();
+    $totalSuspicious = (int)$db->query("SELECT COUNT(*) FROM security_events WHERE event_status = 'Suspicious' OR threat_level IN ('medium','high','critical')")->fetchColumn();
+    $totalBlocked = (int)$db->query("SELECT COUNT(*) FROM security_events WHERE event_status = 'Blocked'")->fetchColumn();
+    $criticalAlerts = (int)$db->query("SELECT COUNT(*) FROM security_alerts WHERE threat_level = 'critical' AND status = 'open'")->fetchColumn();
+    $openAlerts = (int)$db->query("SELECT COUNT(*) FROM security_alerts WHERE status = 'open'")->fetchColumn();
+    $blockedIpsCount = (int)$db->query("SELECT COUNT(*) FROM blocked_ips WHERE blocked_until > NOW()")->fetchColumn();
+
+    $threatSummary = $db->query("
+        SELECT
+            COUNT(*) AS total,
+            SUM(CASE WHEN status='open' THEN 1 ELSE 0 END) AS open_count,
+            SUM(CASE WHEN threat_level='critical' THEN 1 ELSE 0 END) AS critical_count,
+            SUM(CASE WHEN threat_level='high' THEN 1 ELSE 0 END) AS high_count,
+            SUM(CASE WHEN threat_level='medium' THEN 1 ELSE 0 END) AS medium_count,
+            SUM(CASE WHEN threat_level='low' THEN 1 ELSE 0 END) AS low_count
+        FROM security_events
+        WHERE created_at >= DATE_SUB(NOW(), INTERVAL 7 DAY)
+    ")->fetch();
+
+    $topSuspiciousIps = $db->query("
+        SELECT
+            ip_address,
+            COUNT(*) AS total_attempts,
+            SUM(CASE WHEN event_status='Blocked' THEN 1 ELSE 0 END) AS blocked_count,
+            SUM(CASE WHEN event_status='Suspicious' OR event_status='Failed' THEN 1 ELSE 0 END) AS suspicious_count,
+            MAX(created_at) AS last_seen
+        FROM security_events
+        WHERE ip_address IS NOT NULL AND ip_address != ''
+          AND (event_status IN ('Failed','Blocked','Suspicious') OR threat_level IN ('medium','high','critical'))
+        GROUP BY ip_address
+        ORDER BY total_attempts DESC, last_seen DESC
+        LIMIT 10
+    ")->fetchAll();
+
+    $recentThreats = $db->query("
+        SELECT id, event_type, threat_level, event_status, username, user_email, ip_address, details, endpoint, created_at
+        FROM security_events
+        WHERE threat_level IN ('medium','high','critical') OR event_status IN ('Blocked','Suspicious')
+        ORDER BY created_at DESC
+        LIMIT 10
+    ")->fetchAll();
+
+    respond(200, [
+        'overview' => [
+            'total_events'            => $totalEvents,
+            'total_successful_logins' => $totalSuccessLogins,
+            'total_failed_logins'     => $totalFailedLogins,
+            'total_suspicious'        => $totalSuspicious,
+            'total_blocked'           => $totalBlocked,
+            'critical_alerts'         => $criticalAlerts,
+            'open_alerts'             => $openAlerts,
+            'blocked_ips_count'       => $blockedIpsCount,
+        ],
+        'threat_summary'     => $threatSummary,
+        'top_suspicious_ips' => $topSuspiciousIps,
+        'recent_threats'     => $recentThreats,
+    ]);
+}
+
 if ($section === 'events') {
-    $severity  = $_GET['severity'] ?? '';
-    $status    = $_GET['status'] ?? '';
-    $eventType = $_GET['event_type'] ?? '';
-    $page      = max(1, (int)($_GET['page'] ?? 1));
-    $perPage   = 20;
-    $offset    = ($page - 1) * $perPage;
+    $threatLevel = $_GET['threat_level'] ?? ($_GET['severity'] ?? '');
+    $eventStatus = $_GET['event_status'] ?? '';
+    $status      = $_GET['status'] ?? '';
+    $eventType   = $_GET['event_type'] ?? '';
+    $page        = max(1, (int)($_GET['page'] ?? 1));
+    $perPage     = 20;
+    $offset      = ($page - 1) * $perPage;
 
     $where = ['1=1'];
     $params = [];
 
-    if (in_array($severity, ['info','warning','critical'])) {
-        $where[] = 'severity = ?'; $params[] = $severity;
+    if (in_array($threatLevel, ['low', 'medium', 'high', 'critical'], true)) {
+        $where[] = 'se.threat_level = ?';
+        $params[] = $threatLevel;
+    } elseif (in_array($threatLevel, ['info', 'warning', 'critical'], true)) {
+        $where[] = 'se.severity = ?';
+        $params[] = $threatLevel;
     }
-    if (in_array($status, ['open','handled'])) {
-        $where[] = 'se.status = ?'; $params[] = $status;
+    if (in_array($eventStatus, ['Success', 'Failed', 'Blocked', 'Suspicious'], true)) {
+        $where[] = 'se.event_status = ?';
+        $params[] = $eventStatus;
+    }
+    if (in_array($status, ['open', 'handled'], true)) {
+        $where[] = 'se.status = ?';
+        $params[] = $status;
     }
     if ($eventType !== '') {
-        $where[] = 'se.event_type = ?'; $params[] = $eventType;
+        $where[] = 'se.event_type LIKE ?';
+        $params[] = '%' . $eventType . '%';
     }
     if (!empty($_GET['start'])) {
-        $where[] = 'DATE(se.created_at) >= ?'; $params[] = date('Y-m-d', strtotime($_GET['start']));
+        $where[] = 'DATE(se.created_at) >= ?';
+        $params[] = date('Y-m-d', strtotime($_GET['start']));
     }
     if (!empty($_GET['end'])) {
-        $where[] = 'DATE(se.created_at) <= ?'; $params[] = date('Y-m-d', strtotime($_GET['end']));
+        $where[] = 'DATE(se.created_at) <= ?';
+        $params[] = date('Y-m-d', strtotime($_GET['end']));
     }
 
     $whereSQL = implode(' AND ', $where);
@@ -64,31 +150,33 @@ if ($section === 'events') {
     $countStmt->execute($params);
     $total = (int)$countStmt->fetchColumn();
 
-    $params[] = $perPage; $params[] = $offset;
     $stmt = $db->prepare("
-        SELECT se.*,
+        SELECT se.id, se.event_type, se.severity, se.threat_level, se.event_status,
+               se.user_id, se.username, se.user_email, se.ip_address, se.user_agent,
+               se.details, se.endpoint, se.status, se.handled_by, se.handled_at, se.created_at,
                u.name AS handled_by_name
         FROM security_events se
         LEFT JOIN users u ON u.id = se.handled_by
         WHERE $whereSQL
-        ORDER BY se.created_at DESC
-        LIMIT ? OFFSET ?
+        ORDER BY se.created_at DESC, se.id DESC
+        LIMIT $perPage OFFSET $offset
     ");
     $stmt->execute($params);
     $events = $stmt->fetchAll();
 
-    // Summary counts
-    $summaryStmt = $db->query("
+    $summary = $db->query("
         SELECT
             COUNT(*) AS total,
             SUM(CASE WHEN status='open' THEN 1 ELSE 0 END) AS open_count,
-            SUM(CASE WHEN severity='critical' THEN 1 ELSE 0 END) AS critical_count,
+            SUM(CASE WHEN threat_level='critical' THEN 1 ELSE 0 END) AS critical_count,
+            SUM(CASE WHEN threat_level='high' THEN 1 ELSE 0 END) AS high_count,
+            SUM(CASE WHEN threat_level='medium' THEN 1 ELSE 0 END) AS medium_count,
+            SUM(CASE WHEN threat_level='low' THEN 1 ELSE 0 END) AS low_count,
             SUM(CASE WHEN severity='warning' THEN 1 ELSE 0 END) AS warning_count,
             SUM(CASE WHEN severity='info' THEN 1 ELSE 0 END) AS info_count
         FROM security_events
         WHERE created_at >= DATE_SUB(NOW(), INTERVAL 7 DAY)
-    ");
-    $summary = $summaryStmt->fetch();
+    ")->fetch();
 
     respond(200, [
         'events'   => $events,
@@ -96,6 +184,65 @@ if ($section === 'events') {
         'page'     => $page,
         'per_page' => $perPage,
         'summary'  => $summary,
+    ]);
+}
+
+if ($section === 'event_detail') {
+    $id = isset($_GET['id']) ? (int)$_GET['id'] : 0;
+    if ($id <= 0) respond(422, ['error' => 'ID event tidak valid.']);
+    $stmt = $db->prepare("
+        SELECT se.id, se.event_type, se.severity, se.threat_level, se.event_status,
+               se.user_id, se.username, se.user_email, se.ip_address, se.user_agent,
+               se.details, se.endpoint, se.status, se.handled_by, se.handled_at, se.created_at,
+               u.name AS handled_by_name
+        FROM security_events se
+        LEFT JOIN users u ON u.id = se.handled_by
+        WHERE se.id = ?
+        LIMIT 1
+    ");
+    $stmt->execute([$id]);
+    $event = $stmt->fetch();
+    if (!$event) respond(404, ['error' => 'Security event tidak ditemukan.']);
+    respond(200, ['event' => $event]);
+}
+
+if ($section === 'alerts') {
+    $threatLevel = $_GET['threat_level'] ?? '';
+    $status = $_GET['status'] ?? '';
+    $where = ['1=1'];
+    $params = [];
+    if (in_array($threatLevel, ['low', 'medium', 'high', 'critical'], true)) {
+        $where[] = 'sa.threat_level = ?';
+        $params[] = $threatLevel;
+    }
+    if (in_array($status, ['open', 'acknowledged', 'resolved'], true)) {
+        $where[] = 'sa.status = ?';
+        $params[] = $status;
+    }
+    $whereSQL = implode(' AND ', $where);
+
+    $stmt = $db->prepare("
+        SELECT sa.*, u.name AS resolved_by_name
+        FROM security_alerts sa
+        LEFT JOIN users u ON u.id = sa.resolved_by
+        WHERE $whereSQL
+        ORDER BY FIELD(sa.status, 'open', 'acknowledged', 'resolved'), sa.created_at DESC
+        LIMIT 50
+    ");
+    $stmt->execute($params);
+    $alerts = $stmt->fetchAll();
+
+    $blockedIps = $db->query("
+        SELECT id, ip_address, reason, failed_attempts, blocked_until, created_at,
+               (blocked_until > NOW()) AS is_active
+        FROM blocked_ips
+        ORDER BY created_at DESC
+        LIMIT 30
+    ")->fetchAll();
+
+    respond(200, [
+        'alerts'      => $alerts,
+        'blocked_ips' => $blockedIps,
     ]);
 }
 
@@ -107,14 +254,17 @@ if ($section === 'login_history') {
 
     $where  = ['1=1'];
     $params = [];
-    if (in_array($status, ['success','failed'])) {
-        $where[] = 'll.status = ?'; $params[] = $status;
+    if (in_array($status, ['success', 'failed'], true)) {
+        $where[] = 'll.status = ?';
+        $params[] = $status;
     }
     if (!empty($_GET['start'])) {
-        $where[] = 'DATE(ll.created_at) >= ?'; $params[] = date('Y-m-d', strtotime($_GET['start']));
+        $where[] = 'DATE(ll.created_at) >= ?';
+        $params[] = date('Y-m-d', strtotime($_GET['start']));
     }
     if (!empty($_GET['end'])) {
-        $where[] = 'DATE(ll.created_at) <= ?'; $params[] = date('Y-m-d', strtotime($_GET['end']));
+        $where[] = 'DATE(ll.created_at) <= ?';
+        $params[] = date('Y-m-d', strtotime($_GET['end']));
     }
     $whereSQL = implode(' AND ', $where);
 
@@ -122,14 +272,14 @@ if ($section === 'login_history') {
     $countStmt->execute($params);
     $total = (int)$countStmt->fetchColumn();
 
-    $params[] = $perPage; $params[] = $offset;
     $stmt = $db->prepare("
-        SELECT ll.*, u.name AS user_name
+        SELECT ll.id, ll.user_id, ll.email, ll.role, ll.status, ll.ip_address, ll.notes, ll.created_at,
+               u.name AS user_name
         FROM login_logs ll
         LEFT JOIN users u ON u.id = ll.user_id
         WHERE $whereSQL
-        ORDER BY ll.created_at DESC
-        LIMIT ? OFFSET ?
+        ORDER BY ll.created_at DESC, ll.id DESC
+        LIMIT $perPage OFFSET $offset
     ");
     $stmt->execute($params);
     $logs = $stmt->fetchAll();
@@ -138,7 +288,6 @@ if ($section === 'login_history') {
 }
 
 if ($section === 'checklist') {
-    // Static checklist reflecting actual code review findings
     $checklist = [
         [
             'id'             => 1,
@@ -162,9 +311,9 @@ if ($section === 'checklist') {
             'id'             => 3,
             'category'       => 'Authentication',
             'name'           => 'Session Security',
-            'description'    => 'Session menggunakan httponly cookie dan regenerasi ID saat login.',
+            'description'    => 'Session menggunakan httponly cookie, regenerasi ID saat login, dan idle timeout 30 menit.',
             'passed'         => true,
-            'evidence'       => 'helpers.php: session_set_cookie_params httponly=true, login.php: session_regenerate_id(true).',
+            'evidence'       => 'helpers.php: session_set_cookie_params httponly=true + idle timeout 1800s, login.php: session_regenerate_id(true).',
             'recommendation' => null,
         ],
         [
@@ -191,7 +340,7 @@ if ($section === 'checklist') {
             'name'           => 'XSS Prevention',
             'description'    => 'Konten HTML artikel disanitasi sebelum disimpan ke database.',
             'passed'         => true,
-            'evidence'       => 'helpers.php: sanitize_html() menghapus tag berbahaya, event handler, dan javascript: URI.',
+            'evidence'       => 'helpers.php: sanitize_html() berbasis DOMDocument allowlist menghapus tag berbahaya dan javascript: URI.',
             'recommendation' => null,
         ],
         [
@@ -200,16 +349,16 @@ if ($section === 'checklist') {
             'name'           => 'Input Validation',
             'description'    => 'Input pengguna divalidasi sebelum diproses.',
             'passed'         => true,
-            'evidence'       => 'Setiap endpoint memvalidasi field wajib dan tipe data sebelum query.',
+            'evidence'       => 'Setiap endpoint memvalidasi field wajib dan menyaring input via sanitize_text_input().',
             'recommendation' => null,
         ],
         [
             'id'             => 8,
             'category'       => 'File Upload',
             'name'           => 'File Upload Validation',
-            'description'    => 'File upload divalidasi tipe dan ukuran; disimpan di luar webroot atau diberi nama acak.',
+            'description'    => 'File upload divalidasi tipe dan ukuran; disimpan dengan nama acak.',
             'passed'         => true,
-            'evidence'       => 'upload_thumbnail.php memvalidasi MIME type (image/*) dan memberi nama acak dengan bin2hex.',
+            'evidence'       => 'upload_thumbnail.php memvalidasi MIME type (image/*) dengan finfo dan memberi nama acak.',
             'recommendation' => null,
         ],
         [
@@ -242,10 +391,10 @@ if ($section === 'checklist') {
         [
             'id'             => 12,
             'category'       => 'Logging',
-            'name'           => 'Security Event Logging',
-            'description'    => 'Akses tidak sah dan kejadian keamanan dicatat tanpa menyimpan data sensitif.',
+            'name'           => 'Security Event Logging & Threat Detection',
+            'description'    => 'Login, logout, akses ilegal, IDOR, privilege escalation, dan brute force dicatat serta dideteksi otomatis.',
             'passed'         => true,
-            'evidence'       => 'log_security_event() mencatat event_type, severity, IP, UA — tidak menyimpan password/token.',
+            'evidence'       => 'log_security_event(), evaluate_login_threats(), dan blocked_ips aktif tanpa menyimpan password/token.',
             'recommendation' => null,
         ],
     ];

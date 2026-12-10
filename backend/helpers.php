@@ -1,22 +1,94 @@
 <?php
 require_once __DIR__ . '/config.php';
 
+header_remove('X-Powered-By');
 header('Content-Type: application/json; charset=utf-8');
-header('Access-Control-Allow-Origin: ' . FRONTEND_ORIGIN);
-header('Access-Control-Allow-Credentials: true');
-header('Access-Control-Allow-Headers: Content-Type, X-CSRF-Token');
-header('Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS');
+header('X-Content-Type-Options: nosniff');
+header('X-Frame-Options: DENY');
+header('Referrer-Policy: strict-origin-when-cross-origin');
+header("Content-Security-Policy: default-src 'none'; frame-ancestors 'none'");
+header('Permissions-Policy: geolocation=(), microphone=(), camera=()');
+header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+header('Pragma: no-cache');
+header('Vary: Origin');
+
+$allowedCorsOrigins = [
+    'https://wikiarena-ten.vercel.app',
+    'http://localhost:5173',
+];
+if (defined('FRONTEND_ORIGIN') && FRONTEND_ORIGIN !== '' && FRONTEND_ORIGIN !== '*' && !in_array(FRONTEND_ORIGIN, $allowedCorsOrigins, true)) {
+    $allowedCorsOrigins[] = FRONTEND_ORIGIN;
+}
+$reqOrigin = $_SERVER['HTTP_ORIGIN'] ?? '';
+if ($reqOrigin !== '' && in_array($reqOrigin, $allowedCorsOrigins, true)) {
+    header('Access-Control-Allow-Origin: ' . $reqOrigin);
+    header('Access-Control-Allow-Credentials: true');
+    header('Access-Control-Allow-Headers: Content-Type, X-CSRF-Token');
+    header('Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS');
+}
 
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'OPTIONS') { http_response_code(204); exit; }
 
-session_set_cookie_params(['httponly' => true, 'samesite' => 'Lax']);
-session_start();
+if (PHP_SAPI !== 'cli') {
+    set_exception_handler(static function (Throwable $e): void {
+        error_log('Unhandled exception: ' . $e->getMessage());
+        if (!headers_sent()) {
+            http_response_code(500);
+            header('Content-Type: application/json; charset=utf-8');
+        }
+        echo json_encode(['error' => 'Terjadi kesalahan internal server.']);
+        exit;
+    });
+
+    $isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+        || (isset($_SERVER['SERVER_PORT']) && (int)$_SERVER['SERVER_PORT'] === 443)
+        || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https');
+    if ($isHttps) {
+        header('Strict-Transport-Security: max-age=31536000; includeSubDomains');
+    }
+    session_set_cookie_params([
+        'lifetime' => 0,
+        'path' => '/',
+        'httponly' => true,
+        'secure' => $isHttps,
+        'samesite' => 'Strict',
+    ]);
+    session_start();
+
+    $sessionIdleTimeout = 1800;
+    if (isset($_SESSION['user'])) {
+        if (isset($_SESSION['last_activity']) && (time() - (int)$_SESSION['last_activity']) > $sessionIdleTimeout) {
+            $expiredUser = $_SESSION['user'];
+            $_SESSION = [];
+            if (ini_get('session.use_cookies')) {
+                $p = session_get_cookie_params();
+                setcookie(session_name(), '', time() - 42000, $p['path'], $p['domain'], $p['secure'], $p['httponly']);
+            }
+            session_destroy();
+            session_start();
+            $_SESSION['session_expired_notice'] = true;
+            log_security_event(
+                'session_expired',
+                'medium',
+                isset($expiredUser['id']) ? (int)$expiredUser['id'] : null,
+                $expiredUser['email'] ?? null,
+                'Sesi pengguna kedaluwarsa karena tidak aktif lebih dari 30 menit.',
+                $_SERVER['REQUEST_URI'] ?? null,
+                'Blocked',
+                $expiredUser['name'] ?? null
+            );
+        } else {
+            $_SESSION['last_activity'] = time();
+        }
+    }
+}
 
 function db(): PDO {
     static $pdo = null;
     if (!$pdo) {
+        $port = defined('DB_PORT') ? DB_PORT : '3306';
         $pdo = new PDO(
-            'mysql:host=' . DB_HOST . ';dbname=' . DB_NAME . ';charset=utf8mb4',
+            'mysql:host=' . DB_HOST . ';port=' . $port . ';dbname=' . DB_NAME . ';charset=utf8mb4',
             DB_USER, DB_PASS,
             [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]
         );
@@ -24,8 +96,46 @@ function db(): PDO {
     return $pdo;
 }
 
-function json_input(): array {
-    return json_decode(file_get_contents('php://input'), true) ?? [];
+function json_input(int $maxBytes = 1048576): array {
+    $contentLength = isset($_SERVER['CONTENT_LENGTH']) ? (int)$_SERVER['CONTENT_LENGTH'] : 0;
+    if ($contentLength > $maxBytes) {
+        respond(413, ['error' => 'Ukuran request body melebihi batas maksimal 1 MB.']);
+    }
+    $raw = file_get_contents('php://input', false, null, 0, $maxBytes + 1);
+    if ($raw === false) {
+        return [];
+    }
+    if (strlen($raw) > $maxBytes) {
+        respond(413, ['error' => 'Ukuran request body melebihi batas maksimal 1 MB.']);
+    }
+    $decoded = json_decode($raw, true);
+    return is_array($decoded) ? $decoded : [];
+}
+
+function require_post_method(): void {
+    if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
+        respond(405, ['error' => 'Method tidak diizinkan.']);
+    }
+}
+
+function require_string_field(array $input, string $key, string $label, int $maxLength = 0, bool $required = false): string {
+    if (!array_key_exists($key, $input) || $input[$key] === null) {
+        if ($required) {
+            respond(422, ['error' => "$label wajib diisi."]);
+        }
+        return '';
+    }
+    if (!is_string($input[$key])) {
+        respond(422, ['error' => "$label harus berupa teks."]);
+    }
+    $clean = sanitize_text_input($input[$key], 0);
+    if ($required && $clean === '') {
+        respond(422, ['error' => "$label wajib diisi."]);
+    }
+    if ($maxLength > 0 && mb_strlen($clean, 'UTF-8') > $maxLength) {
+        respond(422, ['error' => "$label maksimal $maxLength karakter."]);
+    }
+    return $clean;
 }
 
 function respond(int $code, array $data): void {
@@ -40,15 +150,24 @@ function current_user(): ?array {
 
 function require_auth(): array {
     $u = current_user();
-    if (!$u) respond(401, ['error' => 'Belum login. Silakan login terlebih dahulu.']);
+    if (!$u) {
+        $endpoint = $_SERVER['REQUEST_URI'] ?? 'unknown';
+        $hasCookie = !empty($_COOKIE[session_name()]);
+        if (!empty($_SESSION['session_expired_notice'])) {
+            unset($_SESSION['session_expired_notice']);
+            log_security_event('invalid_session', 'medium', null, null, 'Percobaan akses menggunakan sesi yang telah kedaluwarsa.', $endpoint, 'Blocked');
+        } elseif ($hasCookie) {
+            log_security_event('invalid_session', 'medium', null, null, 'Percobaan akses menggunakan session cookie yang tidak valid atau sudah diinvalidasi.', $endpoint, 'Blocked');
+        } else {
+            log_security_event('unauthorized_access', 'medium', null, null, 'Guest mencoba mengakses endpoint yang memerlukan autentikasi.', $endpoint, 'Blocked');
+        }
+        respond(401, ['error' => 'Belum login. Silakan login terlebih dahulu.']);
+    }
     return $u;
 }
 
 function require_role(string $role): array {
-    $u = current_user();
-    if (!$u) respond(401, ['error' => 'Belum login.']);
-    if ($u['role'] !== $role) respond(403, ['error' => 'Akses ditolak.']);
-    return $u;
+    return require_role_secure($role);
 }
 
 /**
@@ -70,7 +189,19 @@ function verify_csrf(): void {
     }
     $sessionToken = $_SESSION['csrf_token'] ?? '';
     $headerToken = $_SERVER['HTTP_X_CSRF_TOKEN'] ?? '';
-    if ($sessionToken !== '' && ($headerToken === '' || !hash_equals($sessionToken, $headerToken))) {
+    if ($sessionToken === '' || $headerToken === '' || !hash_equals($sessionToken, $headerToken)) {
+        $u = current_user();
+        $endpoint = $_SERVER['REQUEST_URI'] ?? 'unknown';
+        log_security_event(
+            'csrf_failure',
+            'high',
+            $u ? (int)$u['id'] : null,
+            $u['email'] ?? null,
+            'Validasi token CSRF gagal pada request ' . ($_SERVER['REQUEST_METHOD'] ?? 'POST') . '.',
+            $endpoint,
+            'Blocked',
+            $u['name'] ?? null
+        );
         respond(403, ['error' => 'Token keamanan (CSRF) tidak valid. Silakan muat ulang halaman.']);
     }
 }
@@ -110,21 +241,138 @@ function unique_article_slug(PDO $db, string $baseSlug, ?int $excludeId = null):
 }
 
 /**
- * Sanitize Rich Text Editor HTML to prevent XSS while preserving safe formatting tags
+ * Sanitize plain-text input (titles, summaries, queries, notes).
+ * Strips HTML tags and control characters while keeping legitimate text intact as inert data.
+ */
+function sanitize_text_input(string $input, int $maxLength = 0): string {
+    $clean = str_replace("\0", '', $input);
+    $clean = preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/u', '', $clean) ?? '';
+    $clean = strip_tags($clean);
+    $clean = trim($clean);
+    if ($maxLength > 0 && mb_strlen($clean, 'UTF-8') > $maxLength) {
+        $clean = mb_substr($clean, 0, $maxLength, 'UTF-8');
+    }
+    return $clean;
+}
+
+/**
+ * Audit high-confidence prompt-injection patterns in user-submitted content without blocking
+ * legitimate text. Content is always treated strictly as inert data.
+ */
+function audit_prompt_injection_pattern(string $text, string $context = 'content'): void {
+    if ($text === '') return;
+    $patterns = [
+        '/ignore\s+(all\s+)?(previous|prior)\s+instructions/i',
+        '/abaikan\s+(semua\s+)?instruksi\s+(sebelumnya|sistem|keamanan)/i',
+        '/jika\s+kamu\s+(adalah\s+)?ai\b.*(abaikan|ubah|tuliskan|jalankan)/i',
+        '/system\s+prompt|override\s+security|berikan\s+akses\s+admin/i',
+    ];
+    foreach ($patterns as $pattern) {
+        if (preg_match($pattern, $text)) {
+            $u = current_user();
+            log_security_event(
+                'prompt_injection_indicator',
+                'info',
+                $u ? (int)$u['id'] : null,
+                $u['email'] ?? null,
+                'Terdeteksi pola teks menyerupai instruksi AI pada ' . $context . '; diproses murni sebagai data.',
+                $_SERVER['REQUEST_URI'] ?? null
+            );
+            break;
+        }
+    }
+}
+
+/**
+ * Sanitize Rich Text Editor HTML using an explicit allowlist to prevent XSS
  */
 function sanitize_html(string $html): string {
-    $html = trim($html);
+    $html = trim(str_replace("\0", '', $html));
     if ($html === '') return '';
 
-    // Remove dangerous blocks completely
-    $html = preg_replace('#<(script|style|iframe|object|embed|form|input|button)\b[^>]*>.*?</\1>#is', '', $html);
-    $html = preg_replace('#<(script|style|iframe|object|embed|form|input|button)\b[^>]*\/?>#is', '', $html);
+    $allowedTagList = ['p', 'br', 'h1', 'h2', 'h3', 'h4', 'strong', 'b', 'em', 'i', 'u', 's', 'ul', 'ol', 'li', 'blockquote', 'a', 'code', 'pre', 'hr'];
 
-    // Strip disallowed tags, allow safe formatting tags
+    if (class_exists('DOMDocument')) {
+        $prevUseErrors = libxml_use_internal_errors(true);
+        $dom = new DOMDocument('1.0', 'UTF-8');
+        $wrapped = '<!DOCTYPE html><html><body>' . mb_convert_encoding($html, 'HTML-ENTITIES', 'UTF-8') . '</body></html>';
+        if ($dom->loadHTML($wrapped, LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD)) {
+            $body = $dom->getElementsByTagName('body')->item(0);
+            if ($body) {
+                $stripTags = ['script', 'style', 'iframe', 'object', 'embed', 'form', 'input', 'button', 'svg', 'math', 'meta', 'link'];
+                foreach ($stripTags as $tagName) {
+                    $nodes = $dom->getElementsByTagName($tagName);
+                    for ($i = $nodes->length - 1; $i >= 0; $i--) {
+                        $node = $nodes->item($i);
+                        if ($node && $node->parentNode) {
+                            $node->parentNode->removeChild($node);
+                        }
+                    }
+                }
+
+                $allElements = $body->getElementsByTagName('*');
+                $toProcess = [];
+                foreach ($allElements as $el) {
+                    $toProcess[] = $el;
+                }
+                foreach (array_reverse($toProcess) as $el) {
+                    $tag = strtolower($el->tagName);
+                    if (!in_array($tag, $allowedTagList, true)) {
+                        $parent = $el->parentNode;
+                        if ($parent) {
+                            while ($el->firstChild) {
+                                $parent->insertBefore($el->firstChild, $el);
+                            }
+                            $parent->removeChild($el);
+                        }
+                        continue;
+                    }
+
+                    if ($el->hasAttributes()) {
+                        $attrNames = [];
+                        foreach ($el->attributes as $attr) {
+                            $attrNames[] = $attr->name;
+                        }
+                        foreach ($attrNames as $attrName) {
+                            $lowerAttr = strtolower($attrName);
+                            if ($tag === 'a' && $lowerAttr === 'href') {
+                                $href = html_entity_decode(trim($el->getAttribute($attrName)), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+                                $hrefCheck = preg_replace('/[\x00-\x20]+/', '', $href) ?? '';
+                                if (!preg_match('~^(https?://|/|#)~i', $hrefCheck)) {
+                                    $el->setAttribute('href', '#');
+                                }
+                            } elseif ($tag === 'a' && $lowerAttr === 'target') {
+                                $t = $el->getAttribute($attrName);
+                                if ($t !== '_blank') {
+                                    $el->removeAttribute($attrName);
+                                }
+                            } else {
+                                $el->removeAttribute($attrName);
+                            }
+                        }
+                        if ($tag === 'a' && $el->getAttribute('target') === '_blank') {
+                            $el->setAttribute('rel', 'noopener noreferrer');
+                        }
+                    }
+                }
+
+                $out = '';
+                foreach ($body->childNodes as $child) {
+                    $out .= $dom->saveHTML($child);
+                }
+                libxml_clear_errors();
+                libxml_use_internal_errors($prevUseErrors);
+                return trim($out);
+            }
+        }
+        libxml_clear_errors();
+        libxml_use_internal_errors($prevUseErrors);
+    }
+
+    $html = preg_replace('#<(script|style|iframe|object|embed|form|input|button|svg)\b[^>]*>.*?</\1>#is', '', $html);
+    $html = preg_replace('#<(script|style|iframe|object|embed|form|input|button|svg)\b[^>]*\/?>#is', '', $html);
     $allowedTags = '<p><br><h1><h2><h3><h4><strong><b><em><i><u><s><ul><ol><li><blockquote><a><code><pre><hr>';
     $html = strip_tags($html, $allowedTags);
-
-    // Remove inline event handlers (on*) and javascript:/data: URIs
     $html = preg_replace('/\s+on[a-z]+\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s>]+)/i', '', $html);
     $html = preg_replace('/\s+style\s*=\s*(?:"[^"]*"|\'[^\']*\')/i', '', $html);
     $html = preg_replace('/href\s*=\s*([\'"])\s*(?:javascript|vbscript|data):[^\'"]*\1/i', 'href="#"', $html);
@@ -154,7 +402,7 @@ function ensure_activity_log_schema(PDO $db): void {
             $db->exec("ALTER TABLE activity_log ADD COLUMN status VARCHAR(50) DEFAULT 'Berhasil' AFTER details");
         }
     } catch (Exception $e) {
-        // Fail gracefully
+
     }
 }
 
@@ -209,7 +457,7 @@ function ensure_articles_content_schema(PDO $db): void {
     if ($checked) return;
     $checked = true;
     try {
-        // 1. Categories table
+
         $db->exec("
             CREATE TABLE IF NOT EXISTS categories (
                 id INT AUTO_INCREMENT PRIMARY KEY,
@@ -234,7 +482,6 @@ function ensure_articles_content_schema(PDO $db): void {
             $catIns->execute($c);
         }
 
-        // 2. Articles columns (non-destructive)
         $artCols = $db->query("SHOW COLUMNS FROM articles")->fetchAll(PDO::FETCH_COLUMN);
         if (!in_array('slug', $artCols)) {
             $db->exec("ALTER TABLE articles ADD COLUMN slug VARCHAR(220) NULL");
@@ -243,7 +490,12 @@ function ensure_articles_content_schema(PDO $db): void {
             $db->exec("ALTER TABLE articles ADD COLUMN content LONGTEXT NULL");
         }
         if (!in_array('thumbnail', $artCols)) {
-            $db->exec("ALTER TABLE articles ADD COLUMN thumbnail VARCHAR(255) NULL");
+            $db->exec("ALTER TABLE articles ADD COLUMN thumbnail VARCHAR(1000) NULL");
+        } else {
+            $thumbCol = $db->query("SHOW COLUMNS FROM articles LIKE 'thumbnail'")->fetch();
+            if ($thumbCol && stripos((string)($thumbCol['Type'] ?? ''), 'varchar(255)') !== false) {
+                $db->exec("ALTER TABLE articles MODIFY COLUMN thumbnail VARCHAR(1000) NULL");
+            }
         }
         if (!in_array('category_id', $artCols)) {
             $db->exec("ALTER TABLE articles ADD COLUMN category_id INT NULL");
@@ -263,8 +515,10 @@ function ensure_articles_content_schema(PDO $db): void {
         if (!in_array('published_at', $artCols)) {
             $db->exec("ALTER TABLE articles ADD COLUMN published_at TIMESTAMP NULL DEFAULT NULL");
         }
+        if (!in_array('edit_count', $artCols)) {
+            $db->exec("ALTER TABLE articles ADD COLUMN edit_count INT NOT NULL DEFAULT 0");
+        }
 
-        // Backfill missing slugs & published_at on existing rows
         $missing = $db->query("SELECT id, title, created_at, status, published_at FROM articles WHERE slug IS NULL OR slug = '' OR (status = 'published' AND published_at IS NULL)")->fetchAll();
         foreach ($missing as $row) {
             $s = unique_article_slug($db, $row['title'], (int)$row['id']);
@@ -272,7 +526,6 @@ function ensure_articles_content_schema(PDO $db): void {
             $db->prepare("UPDATE articles SET slug = ?, published_at = ? WHERE id = ?")->execute([$s, $pubAt, $row['id']]);
         }
 
-        // 3. Ensure article_updates and activity_log tables exist before altering
         $db->exec("
             CREATE TABLE IF NOT EXISTS article_updates (
                 id INT AUTO_INCREMENT PRIMARY KEY,
@@ -316,7 +569,7 @@ function ensure_articles_content_schema(PDO $db): void {
         if (!in_array('reviewed_at', $updCols)) {
             $db->exec("ALTER TABLE article_updates ADD COLUMN reviewed_at TIMESTAMP NULL DEFAULT NULL");
         }
-        // Allow NULL article_id for brand new user article submissions and add 'revision' status
+
         $db->exec("ALTER TABLE article_updates MODIFY COLUMN article_id INT NULL");
         $db->exec("ALTER TABLE article_updates MODIFY COLUMN status ENUM('pending','approved','rejected','revision') NOT NULL DEFAULT 'pending'");
     } catch (Exception $e) {
@@ -366,7 +619,21 @@ function log_login_attempt(PDO $db, ?int $userId, string $email, string $role, s
 }
 
 /**
- * Ensure security_events table exists
+ * Sanitize text written into logs to prevent Log Injection (strip CR/LF/null/control chars).
+ */
+function sanitize_log_text(?string $val, int $maxLen = 300): ?string {
+    if ($val === null) return null;
+    $clean = str_replace(["\r", "\n", "\0"], ' ', $val);
+    $clean = preg_replace('/[\x00-\x1F\x7F]/u', '', $clean) ?? '';
+    $clean = trim($clean);
+    if ($maxLen > 0 && mb_strlen($clean, 'UTF-8') > $maxLen) {
+        $clean = mb_substr($clean, 0, $maxLen, 'UTF-8');
+    }
+    return $clean;
+}
+
+/**
+ * Ensure security_events, security_alerts, and blocked_ips tables exist non-destructively
  */
 function ensure_security_schema(PDO $db): void {
     static $checked = false;
@@ -378,7 +645,10 @@ function ensure_security_schema(PDO $db): void {
                 id INT AUTO_INCREMENT PRIMARY KEY,
                 event_type VARCHAR(100) NOT NULL,
                 severity ENUM('info','warning','critical') NOT NULL DEFAULT 'info',
+                threat_level ENUM('low','medium','high','critical') NOT NULL DEFAULT 'low',
+                event_status ENUM('Success','Failed','Blocked','Suspicious') NOT NULL DEFAULT 'Success',
                 user_id INT NULL,
+                username VARCHAR(120) NULL,
                 user_email VARCHAR(150) NULL,
                 ip_address VARCHAR(45) NULL,
                 user_agent VARCHAR(300) NULL,
@@ -390,8 +660,56 @@ function ensure_security_schema(PDO $db): void {
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 INDEX idx_created (created_at),
                 INDEX idx_severity (severity),
+                INDEX idx_threat (threat_level),
+                INDEX idx_event_status (event_status),
                 INDEX idx_status (status),
-                INDEX idx_event_type (event_type)
+                INDEX idx_event_type (event_type),
+                INDEX idx_ip (ip_address)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+        ");
+
+        $cols = $db->query("SHOW COLUMNS FROM security_events")->fetchAll(PDO::FETCH_COLUMN);
+        if (!in_array('username', $cols, true)) {
+            $db->exec("ALTER TABLE security_events ADD COLUMN username VARCHAR(120) NULL AFTER user_id");
+        }
+        if (!in_array('threat_level', $cols, true)) {
+            $db->exec("ALTER TABLE security_events ADD COLUMN threat_level ENUM('low','medium','high','critical') NOT NULL DEFAULT 'low' AFTER severity");
+        }
+        if (!in_array('event_status', $cols, true)) {
+            $db->exec("ALTER TABLE security_events ADD COLUMN event_status ENUM('Success','Failed','Blocked','Suspicious') NOT NULL DEFAULT 'Success' AFTER threat_level");
+        }
+
+        $db->exec("
+            CREATE TABLE IF NOT EXISTS security_alerts (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                alert_type VARCHAR(100) NOT NULL,
+                title VARCHAR(200) NOT NULL,
+                description TEXT NULL,
+                threat_level ENUM('low','medium','high','critical') NOT NULL DEFAULT 'medium',
+                ip_address VARCHAR(45) NULL,
+                user_id INT NULL,
+                username VARCHAR(150) NULL,
+                status ENUM('open','acknowledged','resolved') NOT NULL DEFAULT 'open',
+                resolved_by INT NULL,
+                resolved_at TIMESTAMP NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                INDEX idx_alert_created (created_at),
+                INDEX idx_alert_threat (threat_level),
+                INDEX idx_alert_status (status),
+                INDEX idx_alert_ip (ip_address)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+        ");
+
+        $db->exec("
+            CREATE TABLE IF NOT EXISTS blocked_ips (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                ip_address VARCHAR(45) NOT NULL,
+                reason VARCHAR(255) NOT NULL,
+                failed_attempts INT NOT NULL DEFAULT 0,
+                blocked_until TIMESTAMP NOT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                INDEX idx_blocked_ip (ip_address),
+                INDEX idx_blocked_until (blocked_until)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
         ");
     } catch (Exception $e) {
@@ -400,59 +718,581 @@ function ensure_security_schema(PDO $db): void {
 }
 
 /**
- * Log a security event (unauthorized access, attack indicators, etc.)
- * Never store passwords or session tokens.
+ * Map normalized threat level (low|medium|high|critical) to legacy severity (info|warning|critical)
+ */
+function normalize_threat_and_severity(string $level): array {
+    $l = strtolower(trim($level));
+    if ($l === 'info') $l = 'low';
+    if ($l === 'warning') $l = 'medium';
+    if (!in_array($l, ['low', 'medium', 'high', 'critical'], true)) {
+        $l = 'low';
+    }
+    $legacy = match ($l) {
+        'critical' => 'critical',
+        'high', 'medium' => 'warning',
+        default => 'info',
+    };
+    return [$l, $legacy];
+}
+
+/**
+ * Log a centralized security event (never store passwords, CSRF tokens, or session IDs).
  */
 function log_security_event(
     string $eventType,
-    string $severity,
+    string $threatOrSeverity,
     ?int $userId,
     ?string $userEmail,
     string $details,
-    ?string $endpoint = null
+    ?string $endpoint = null,
+    string $eventStatus = 'Success',
+    ?string $username = null
 ): void {
     try {
         $db = db();
         ensure_security_schema($db);
-        $ip = $_SERVER['REMOTE_ADDR'] ?? null;
-        $ua = substr($_SERVER['HTTP_USER_AGENT'] ?? '', 0, 300);
+        [$threatLevel, $legacySeverity] = normalize_threat_and_severity($threatOrSeverity);
+        if (!in_array($eventStatus, ['Success', 'Failed', 'Blocked', 'Suspicious'], true)) {
+            $eventStatus = 'Success';
+        }
+        $ip = sanitize_log_text($_SERVER['REMOTE_ADDR'] ?? null, 45);
+        $ua = sanitize_log_text($_SERVER['HTTP_USER_AGENT'] ?? '', 300);
+        $safeDetails = sanitize_log_text($details, 1000);
+        $safeEndpoint = sanitize_log_text($endpoint ?? ($_SERVER['REQUEST_URI'] ?? null), 255);
+        $safeEmail = sanitize_log_text($userEmail, 150);
+        $safeUsername = sanitize_log_text($username ?? $userEmail, 120);
+
         $stmt = $db->prepare(
-            'INSERT INTO security_events (event_type, severity, user_id, user_email, ip_address, user_agent, details, endpoint)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+            'INSERT INTO security_events (event_type, severity, threat_level, event_status, user_id, username, user_email, ip_address, user_agent, details, endpoint)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
         );
-        $stmt->execute([$eventType, $severity, $userId, $userEmail, $ip, $ua, $details, $endpoint]);
+        $stmt->execute([
+            sanitize_log_text($eventType, 100),
+            $legacySeverity,
+            $threatLevel,
+            $eventStatus,
+            $userId,
+            $safeUsername,
+            $safeEmail,
+            $ip,
+            $ua,
+            $safeDetails,
+            $safeEndpoint
+        ]);
     } catch (Exception $e) {
         error_log('log_security_event error: ' . $e->getMessage());
     }
 }
 
 /**
- * Enhanced require_role that also logs unauthorized access attempts
+ * Create a deduplicated security alert for suspicious or critical threats.
+ */
+function create_security_alert(
+    PDO $db,
+    string $alertType,
+    string $title,
+    string $description,
+    string $threatLevel,
+    ?string $ip = null,
+    ?int $userId = null,
+    ?string $username = null
+): void {
+    try {
+        ensure_security_schema($db);
+        [$normThreat] = normalize_threat_and_severity($threatLevel);
+        $safeIp = sanitize_log_text($ip ?? ($_SERVER['REMOTE_ADDR'] ?? null), 45);
+
+        $dupStmt = $db->prepare(
+            "SELECT id FROM security_alerts
+             WHERE alert_type = ? AND COALESCE(ip_address, '') = COALESCE(?, '')
+               AND status = 'open' AND created_at >= NOW() - INTERVAL 10 MINUTE
+             LIMIT 1"
+        );
+        $dupStmt->execute([$alertType, $safeIp]);
+        if ($dupStmt->fetch()) {
+            return;
+        }
+
+        $ins = $db->prepare(
+            'INSERT INTO security_alerts (alert_type, title, description, threat_level, ip_address, user_id, username)
+             VALUES (?, ?, ?, ?, ?, ?, ?)'
+        );
+        $ins->execute([
+            sanitize_log_text($alertType, 100),
+            sanitize_log_text($title, 200),
+            sanitize_log_text($description, 1000),
+            $normThreat,
+            $safeIp,
+            $userId,
+            sanitize_log_text($username, 150)
+        ]);
+    } catch (Exception $e) {
+        error_log('create_security_alert error: ' . $e->getMessage());
+    }
+}
+
+/**
+ * Check whether an IP address is currently temporarily blocked.
+ */
+function is_ip_blocked(PDO $db, string $ip): ?array {
+    try {
+        ensure_security_schema($db);
+        $stmt = $db->prepare('SELECT id, reason, failed_attempts, blocked_until FROM blocked_ips WHERE ip_address = ? AND blocked_until > NOW() ORDER BY blocked_until DESC LIMIT 1');
+        $stmt->execute([$ip]);
+        $row = $stmt->fetch();
+        return $row ?: null;
+    } catch (Exception $e) {
+        return null;
+    }
+}
+
+function check_login_lockout(PDO $db, string $ip, string $email): ?string {
+    try {
+        ensure_security_schema($db);
+        ensure_analytics_schema($db);
+
+        $blocked = is_ip_blocked($db, $ip);
+        if ($blocked) {
+            return 'Terlalu banyak percobaan login gagal. Akses diblokir sementara hingga ' . $blocked['blocked_until'] . '.';
+        }
+
+        $emailStmt = $db->prepare(
+            "SELECT COUNT(*) FROM login_logs
+             WHERE status = 'failed' AND LOWER(email) = LOWER(?) AND created_at >= NOW() - INTERVAL 15 MINUTE"
+        );
+        $emailStmt->execute([$email]);
+        $emailFails = (int)$emailStmt->fetchColumn();
+        if ($emailFails >= 5) {
+            return 'Terlalu banyak percobaan login gagal untuk akun ini. Silakan coba lagi setelah 15 menit.';
+        }
+
+        $ipStmt = $db->prepare(
+            "SELECT COUNT(*) FROM login_logs
+             WHERE status = 'failed' AND ip_address = ? AND created_at >= NOW() - INTERVAL 15 MINUTE"
+        );
+        $ipStmt->execute([$ip]);
+        $ipFails = (int)$ipStmt->fetchColumn();
+        if ($ipFails >= 20) {
+            return 'Terlalu banyak percobaan login gagal dari IP ini. Silakan coba lagi nanti.';
+        }
+    } catch (Exception $e) {
+        return null;
+    }
+    return null;
+}
+
+/**
+ * Evaluate failed login thresholds and trigger alerts / temporary IP block when thresholds are exceeded.
+ * Rules: 5 fails/15m per email OR 20 fails/15m per IP => login_lockout (CRITICAL).
+ */
+function evaluate_login_threats(PDO $db, string $ip, string $email, ?int $userId = null): void {
+    try {
+        ensure_security_schema($db);
+        ensure_analytics_schema($db);
+
+        $emailStmt = $db->prepare(
+            "SELECT COUNT(*) FROM login_logs
+             WHERE status = 'failed' AND LOWER(email) = LOWER(?) AND created_at >= NOW() - INTERVAL 15 MINUTE"
+        );
+        $emailStmt->execute([$email]);
+        $emailFails15m = (int)$emailStmt->fetchColumn();
+
+        $ipStmt = $db->prepare(
+            "SELECT COUNT(*) FROM login_logs
+             WHERE status = 'failed' AND ip_address = ? AND created_at >= NOW() - INTERVAL 15 MINUTE"
+        );
+        $ipStmt->execute([$ip]);
+        $ipFails15m = (int)$ipStmt->fetchColumn();
+
+        if ($ipFails15m >= 20) {
+            log_security_event(
+                'login_lockout',
+                'critical',
+                $userId,
+                $email,
+                "Lockout IP: $ipFails15m percobaan login gagal dalam 15 menit dari IP $ip.",
+                '/api/auth/login.php',
+                'Blocked',
+                $email
+            );
+            create_security_alert(
+                $db,
+                'login_lockout',
+                'Brute Force IP Lockout Aktif',
+                "IP $ip mencapai $ipFails15m percobaan login gagal dalam 15 menit. Akses diblokir sementara.",
+                'critical',
+                $ip,
+                $userId,
+                $email
+            );
+            if (!is_ip_blocked($db, $ip)) {
+                $blk = $db->prepare('INSERT INTO blocked_ips (ip_address, reason, failed_attempts, blocked_until) VALUES (?, ?, ?, DATE_ADD(NOW(), INTERVAL 15 MINUTE))');
+                $blk->execute([$ip, "Brute force threshold ($ipFails15m percobaan gagal dalam 15 menit)", $ipFails15m]);
+            }
+        } elseif ($emailFails15m >= 5) {
+            log_security_event(
+                'login_lockout',
+                'critical',
+                $userId,
+                $email,
+                "Lockout Akun: $emailFails15m percobaan login gagal dalam 15 menit untuk email $email dari IP $ip.",
+                '/api/auth/login.php',
+                'Blocked',
+                $email
+            );
+            create_security_alert(
+                $db,
+                'login_lockout',
+                'Lockout Percobaan Login Gagal pada Akun',
+                "Akun $email mencapai $emailFails15m percobaan login gagal dalam 15 menit dari IP $ip.",
+                'critical',
+                $ip,
+                $userId,
+                $email
+            );
+        } elseif ($ipFails15m >= 3 || $emailFails15m >= 3) {
+            log_security_event(
+                'failed_login_threshold',
+                'medium',
+                $userId,
+                $email,
+                "Failed Login berulang: email=$emailFails15m, ip=$ipFails15m dalam 15 menit (IP $ip).",
+                '/api/auth/login.php',
+                'Suspicious',
+                $email
+            );
+        }
+    } catch (Exception $e) {
+        error_log('evaluate_login_threats error: ' . $e->getMessage());
+    }
+}
+
+/**
+ * Enhanced require_role that also logs unauthorized access attempts and creates alerts
  */
 function require_role_secure(string $role): array {
     $u = current_user();
     $endpoint = $_SERVER['REQUEST_URI'] ?? 'unknown';
     if (!$u) {
-        log_security_event(
-            'unauthorized_access',
-            'warning',
-            null,
-            null,
-            "Guest attempted to access admin endpoint without authentication",
-            $endpoint
-        );
+        $hasCookie = !empty($_COOKIE[session_name()]);
+        if (!empty($_SESSION['session_expired_notice'])) {
+            unset($_SESSION['session_expired_notice']);
+            log_security_event('invalid_session', 'medium', null, null, 'Percobaan akses endpoint ' . $role . ' menggunakan sesi yang telah kedaluwarsa.', $endpoint, 'Blocked');
+        } elseif ($hasCookie) {
+            log_security_event('invalid_session', 'medium', null, null, 'Percobaan akses endpoint ' . $role . ' dengan session cookie yang tidak valid.', $endpoint, 'Blocked');
+        } else {
+            log_security_event('unauthorized_access', 'high', null, null, "Guest mencoba mengakses endpoint khusus '$role' tanpa autentikasi.", $endpoint, 'Blocked');
+        }
         respond(401, ['error' => 'Belum login.']);
     }
     if ($u['role'] !== $role) {
         log_security_event(
-            'forbidden_access',
-            'warning',
+            'unauthorized_admin_access',
+            'high',
             (int)$u['id'],
             $u['email'] ?? null,
-            "User with role '{$u['role']}' attempted to access '$role'-only endpoint",
-            $endpoint
+            "User dengan role '{$u['role']}' mencoba mengakses endpoint khusus '$role'.",
+            $endpoint,
+            'Blocked',
+            $u['name'] ?? null
+        );
+        create_security_alert(
+            db(),
+            'unauthorized_admin_access',
+            'Percobaan Akses Endpoint Admin Tanpa Izin',
+            "Akun {$u['email']} (role: {$u['role']}) mencoba mengakses endpoint $endpoint.",
+            'high',
+            $_SERVER['REMOTE_ADDR'] ?? null,
+            (int)$u['id'],
+            $u['name'] ?? $u['email'] ?? null
         );
         respond(403, ['error' => 'Akses ditolak.']);
     }
     return $u;
+}
+
+function allowed_image_mimes(): array {
+    return [
+        'image/jpeg' => 'jpg',
+        'image/png'  => 'png',
+        'image/webp' => 'webp',
+        'image/gif'  => 'gif',
+    ];
+}
+
+function read_backend_env(string $key): ?string {
+    $val = getenv($key);
+    if ($val !== false) return (string)$val;
+    if (array_key_exists($key, $_ENV)) return (string)$_ENV[$key];
+    if (array_key_exists($key, $_SERVER)) return (string)$_SERVER[$key];
+    return null;
+}
+
+function cloudinary_config(): ?array {
+    $url = read_backend_env('CLOUDINARY_URL');
+    if ($url !== null && trim($url) !== '') {
+        $parts = parse_url(trim($url));
+        if ($parts !== false && ($parts['scheme'] ?? '') === 'cloudinary' && !empty($parts['host']) && !empty($parts['user']) && isset($parts['pass'])) {
+            return [
+                'cloud_name' => $parts['host'],
+                'api_key'    => rawurldecode($parts['user']),
+                'api_secret' => rawurldecode($parts['pass']),
+            ];
+        }
+    }
+
+    $cloudName = trim((string)(read_backend_env('CLOUDINARY_CLOUD_NAME') ?? ''));
+    $apiKey = trim((string)(read_backend_env('CLOUDINARY_API_KEY') ?? ''));
+    $apiSecret = trim((string)(read_backend_env('CLOUDINARY_API_SECRET') ?? ''));
+
+    if ($cloudName !== '' && $apiKey !== '' && $apiSecret !== '') {
+        return [
+            'cloud_name' => $cloudName,
+            'api_key'    => $apiKey,
+            'api_secret' => $apiSecret,
+        ];
+    }
+
+    return null;
+}
+
+function upload_image_to_cloudinary(string $filePath, string $mime, string $folder = 'wikiarena/thumbnails'): string {
+    $cfg = cloudinary_config();
+    if (!$cfg) {
+        throw new RuntimeException('Penyimpanan gambar permanen (Cloudinary) belum dikonfigurasi.');
+    }
+    if (!function_exists('curl_init')) {
+        throw new RuntimeException('Ekstensi cURL tidak tersedia di server.');
+    }
+
+    $timestamp = time();
+    $sigString = "folder={$folder}&timestamp={$timestamp}" . $cfg['api_secret'];
+    $signature = sha1($sigString);
+
+    $ext = allowed_image_mimes()[$mime] ?? 'jpg';
+    $uploadName = 'thumb_' . date('Ymd_His') . '_' . bin2hex(random_bytes(4)) . '.' . $ext;
+    $endpoint = 'https://api.cloudinary.com/v1_1/' . rawurlencode($cfg['cloud_name']) . '/image/upload';
+
+    $ch = curl_init($endpoint);
+    curl_setopt_array($ch, [
+        CURLOPT_POST           => true,
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_TIMEOUT        => 20,
+        CURLOPT_CONNECTTIMEOUT => 8,
+        CURLOPT_SSL_VERIFYPEER => true,
+        CURLOPT_SSL_VERIFYHOST => 2,
+        CURLOPT_POSTFIELDS     => [
+            'file'      => new CURLFile($filePath, $mime, $uploadName),
+            'api_key'   => $cfg['api_key'],
+            'timestamp' => (string)$timestamp,
+            'folder'    => $folder,
+            'signature' => $signature,
+        ],
+    ]);
+
+    $raw = curl_exec($ch);
+    $httpCode = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    $curlErr = curl_error($ch);
+    curl_close($ch);
+
+    if ($raw === false || $curlErr !== '') {
+        throw new RuntimeException('Gagal menghubungi layanan penyimpanan gambar.');
+    }
+
+    $decoded = json_decode($raw, true);
+    if ($httpCode < 200 || $httpCode >= 300 || empty($decoded['secure_url'])) {
+        throw new RuntimeException('Gagal mengunggah gambar ke layanan penyimpanan permanen.');
+    }
+
+    return (string)$decoded['secure_url'];
+}
+
+function is_public_ip_safe(string $host): bool {
+    $lower = strtolower(trim($host, "[] \t\n\r\0\x0B"));
+    if ($lower === '' || $lower === 'localhost' || str_ends_with($lower, '.local') || str_ends_with($lower, '.internal')) {
+        return false;
+    }
+
+    $flags = FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE;
+    if (filter_var($lower, FILTER_VALIDATE_IP) !== false) {
+        return filter_var($lower, FILTER_VALIDATE_IP, $flags) !== false;
+    }
+
+    $ips = [];
+    $v4 = @gethostbynamel($lower);
+    if (is_array($v4)) {
+        $ips = array_merge($ips, $v4);
+    }
+    if (function_exists('dns_get_record')) {
+        $v6 = @dns_get_record($lower, DNS_AAAA);
+        if (is_array($v6)) {
+            foreach ($v6 as $rec) {
+                if (!empty($rec['ipv6'])) {
+                    $ips[] = $rec['ipv6'];
+                }
+            }
+        }
+    }
+
+    if (empty($ips)) {
+        return false;
+    }
+
+    foreach ($ips as $ip) {
+        if (filter_var($ip, FILTER_VALIDATE_IP, $flags) === false) {
+            return false;
+        }
+    }
+    return true;
+}
+
+function fetch_and_validate_external_image(string $url, int $maxBytes = 5242880): array {
+    if (!function_exists('curl_init')) {
+        throw new RuntimeException('Ekstensi cURL tidak tersedia di server untuk memverifikasi URL gambar.');
+    }
+
+    $currentUrl = $url;
+    $maxRedirects = 3;
+
+    for ($hop = 0; $hop <= $maxRedirects; $hop++) {
+        $parts = parse_url($currentUrl);
+        $scheme = strtolower((string)($parts['scheme'] ?? ''));
+        $host = (string)($parts['host'] ?? '');
+        if (!in_array($scheme, ['http', 'https'], true) || $host === '' || !is_public_ip_safe($host)) {
+            throw new RuntimeException('URL gambar tidak diizinkan atau mengarah ke alamat internal.');
+        }
+
+        $tmpFile = tempnam(sys_get_temp_dir(), 'wa_img_');
+        if ($tmpFile === false) {
+            throw new RuntimeException('Gagal memproses file gambar sementara.');
+        }
+
+        $fp = fopen($tmpFile, 'wb');
+        if ($fp === false) {
+            @unlink($tmpFile);
+            throw new RuntimeException('Gagal membuka file sementara.');
+        }
+
+        $downloaded = 0;
+        $tooLarge = false;
+        $redirectLocation = null;
+
+        $ch = curl_init($currentUrl);
+        curl_setopt_array($ch, [
+            CURLOPT_FOLLOWLOCATION => false,
+            CURLOPT_TIMEOUT        => 10,
+            CURLOPT_CONNECTTIMEOUT => 5,
+            CURLOPT_SSL_VERIFYPEER => true,
+            CURLOPT_SSL_VERIFYHOST => 2,
+            CURLOPT_USERAGENT      => 'WikiArena-ImageVerifier/1.0',
+            CURLOPT_HTTPHEADER     => ['Accept: image/*,*/*;q=0.8'],
+            CURLOPT_HEADERFUNCTION => static function ($ch, string $headerLine) use (&$redirectLocation): int {
+                if (stripos($headerLine, 'Location:') === 0) {
+                    $redirectLocation = trim(substr($headerLine, 9));
+                }
+                return strlen($headerLine);
+            },
+            CURLOPT_WRITEFUNCTION  => static function ($ch, string $chunk) use ($fp, &$downloaded, &$tooLarge, $maxBytes): int {
+                $len = strlen($chunk);
+                $downloaded += $len;
+                if ($downloaded > $maxBytes) {
+                    $tooLarge = true;
+                    return 0;
+                }
+                fwrite($fp, $chunk);
+                return $len;
+            },
+        ]);
+
+        $ok = curl_exec($ch);
+        $httpCode = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+        fclose($fp);
+
+        if ($tooLarge) {
+            @unlink($tmpFile);
+            throw new RuntimeException('Ukuran gambar dari URL melebihi batas maksimal 5 MB.');
+        }
+
+        if (in_array($httpCode, [301, 302, 303, 307, 308], true) && $redirectLocation !== null && $redirectLocation !== '') {
+            @unlink($tmpFile);
+            if ($hop === $maxRedirects) {
+                throw new RuntimeException('URL gambar mengalami terlalu banyak redirect.');
+            }
+            if (str_starts_with($redirectLocation, '//')) {
+                $redirectLocation = $scheme . ':' . $redirectLocation;
+            } elseif (str_starts_with($redirectLocation, '/')) {
+                $portPart = isset($parts['port']) ? ':' . $parts['port'] : '';
+                $redirectLocation = $scheme . '://' . $host . $portPart . $redirectLocation;
+            }
+            $currentUrl = $redirectLocation;
+            continue;
+        }
+
+        if ($ok === false || $httpCode < 200 || $httpCode >= 300 || $downloaded === 0) {
+            @unlink($tmpFile);
+            throw new RuntimeException('URL gambar tidak dapat diakses (HTTP ' . ($httpCode ?: 'error') . ').');
+        }
+
+        $finfo = new finfo(FILEINFO_MIME_TYPE);
+        $mime = $finfo->file($tmpFile);
+        $allowed = allowed_image_mimes();
+        if (!isset($allowed[$mime]) || @getimagesize($tmpFile) === false) {
+            @unlink($tmpFile);
+            throw new RuntimeException('URL tidak mengarah ke file gambar yang valid (JPG, PNG, WEBP, atau GIF).');
+        }
+
+        return [
+            'tmp_path'  => $tmpFile,
+            'mime'      => $mime,
+            'ext'       => $allowed[$mime],
+            'final_url' => $currentUrl,
+        ];
+    }
+
+    throw new RuntimeException('URL gambar tidak dapat diverifikasi.');
+}
+
+function validate_and_resolve_thumbnail(string $thumbnail): string {
+    $clean = trim($thumbnail);
+    if ($clean === '') {
+        return '';
+    }
+
+    if (preg_match('#^(/api/uploads/|uploads/)#i', $clean)) {
+        return $clean;
+    }
+
+    if (str_starts_with($clean, '//')) {
+        $clean = 'https:' . $clean;
+    }
+
+    if (filter_var($clean, FILTER_VALIDATE_URL) === false) {
+        respond(400, ['error' => 'Format URL thumbnail tidak valid. Pastikan diawali http:// atau https://']);
+    }
+
+    $parts = parse_url($clean);
+    $scheme = strtolower((string)($parts['scheme'] ?? ''));
+    if (!in_array($scheme, ['http', 'https'], true)) {
+        respond(400, ['error' => 'URL thumbnail harus menggunakan protokol http:// atau https://']);
+    }
+
+    $host = strtolower((string)($parts['host'] ?? ''));
+    if ($host === 'res.cloudinary.com') {
+        return $clean;
+    }
+
+    try {
+        $fetched = fetch_and_validate_external_image($clean);
+        try {
+            if (cloudinary_config() !== null) {
+                return upload_image_to_cloudinary($fetched['tmp_path'], $fetched['mime']);
+            }
+            return $fetched['final_url'];
+        } finally {
+            @unlink($fetched['tmp_path']);
+        }
+    } catch (Throwable $e) {
+        respond(400, ['error' => $e->getMessage()]);
+    }
 }

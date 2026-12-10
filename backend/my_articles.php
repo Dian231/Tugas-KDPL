@@ -1,5 +1,5 @@
 <?php
-// Return articles milik user yang sedang login
+
 require_once __DIR__ . '/helpers.php';
 $current = current_user();
 if (!$current) respond(401, ['error' => 'Belum login.']);

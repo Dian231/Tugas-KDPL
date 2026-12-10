@@ -1,18 +1,17 @@
 <?php
 require_once __DIR__ . '/helpers.php';
-// Admin can view activity log
+
 require_role('admin');
 $db = db();
 ensure_activity_log_schema($db);
 
-// Fetch logs joined with users
 $cols = $db->query("SHOW COLUMNS FROM activity_log")->fetchAll(PDO::FETCH_COLUMN);
 $hasStructuredCols = in_array('activity_type', $cols);
 
 if ($hasStructuredCols) {
     $stmt = $db->query('
-        SELECT 
-            al.id, 
+        SELECT
+            al.id,
             al.user_id,
             COALESCE(u.name, "Pengguna") as user_name,
             COALESCE(u.email, "") as user_email,
@@ -23,37 +22,35 @@ if ($hasStructuredCols) {
             al.status,
             al.action,
             al.created_at
-        FROM activity_log al 
-        LEFT JOIN users u ON al.user_id = u.id 
+        FROM activity_log al
+        LEFT JOIN users u ON al.user_id = u.id
         ORDER BY al.created_at DESC
     ');
 } else {
     $stmt = $db->query('
-        SELECT 
-            al.id, 
+        SELECT
+            al.id,
             al.user_id,
             COALESCE(u.name, "Pengguna") as user_name,
             COALESCE(u.email, "") as user_email,
             COALESCE(u.role, "visitor") as user_role,
             al.action,
             al.created_at
-        FROM activity_log al 
-        LEFT JOIN users u ON al.user_id = u.id 
+        FROM activity_log al
+        LEFT JOIN users u ON al.user_id = u.id
         ORDER BY al.created_at DESC
     ');
 }
 
 $rawLogs = $stmt->fetchAll();
 
-// Normalize each log entry for UI consistency
 $logs = array_map(function($l) {
     $action = $l['action'] ?? '';
     $type = $l['activity_type'] ?? '';
     $title = $l['article_title'] ?? '';
     $details = $l['details'] ?? '';
     $status = $l['status'] ?? '';
-    
-    // Fallback parsing for legacy records where only action string was saved
+
     if (empty($type)) {
         if (stripos($action, 'menyetujui') !== false || stripos($action, 'terbit') !== false) {
             $type = 'Admin menyetujui artikel';
@@ -81,7 +78,7 @@ $logs = array_map(function($l) {
             $status = 'Berhasil';
         }
     }
-    
+
     if (empty($title) || $title === '-') {
         if (preg_match('/["\']([^"\']+)["\']/', $action, $m)) {
             $title = $m[1];
@@ -91,7 +88,7 @@ $logs = array_map(function($l) {
             $title = '-';
         }
     }
-    
+
     if (empty($details)) {
         $details = $action;
     }
@@ -114,7 +111,6 @@ $logs = array_map(function($l) {
     ];
 }, $rawLogs);
 
-// Real Stats Calculation
 $total = count($logs);
 $today = 0;
 $todayDate = date('Y-m-d');

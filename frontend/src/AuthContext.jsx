@@ -7,7 +7,6 @@ export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
 
-  // Saat halaman dibuka, cek apakah sesi masih aktif dan ambil CSRF token
   useEffect(() => {
     api
       .me()

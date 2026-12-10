@@ -1,5 +1,5 @@
 <?php
-// Publik: detail artikel berdasarkan slug (atau id), hanya jika status = 'published'
+
 require_once __DIR__ . '/helpers.php';
 
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
@@ -17,7 +17,7 @@ ensure_articles_content_schema($db);
 
 if ($slug !== '') {
     $stmt = $db->prepare('
-        SELECT 
+        SELECT
             a.id,
             a.title,
             a.slug,
@@ -29,6 +29,7 @@ if ($slug !== '') {
             a.thumbnail,
             COALESCE(NULLIF(a.author_name, ""), u.name, "Tim EsportWiki") AS author,
             a.status,
+            COALESCE(a.edit_count, 0) AS edit_count,
             a.created_at,
             a.updated_at,
             COALESCE(a.published_at, a.created_at) AS published_at
@@ -41,7 +42,7 @@ if ($slug !== '') {
     $stmt->execute([$slug]);
 } else {
     $stmt = $db->prepare('
-        SELECT 
+        SELECT
             a.id,
             a.title,
             a.slug,
@@ -53,6 +54,7 @@ if ($slug !== '') {
             a.thumbnail,
             COALESCE(NULLIF(a.author_name, ""), u.name, "Tim EsportWiki") AS author,
             a.status,
+            COALESCE(a.edit_count, 0) AS edit_count,
             a.created_at,
             a.updated_at,
             COALESCE(a.published_at, a.created_at) AS published_at

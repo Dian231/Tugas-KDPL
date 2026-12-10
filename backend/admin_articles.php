@@ -1,6 +1,6 @@
 <?php
 require_once __DIR__ . '/helpers.php';
-// Admin only: mengambil daftar artikel (semua / berdasarkan status) atau detail satu artikel (?id=)
+
 require_role('admin');
 
 $db = db();
@@ -9,7 +9,7 @@ ensure_articles_content_schema($db);
 $id = isset($_GET['id']) ? (int)$_GET['id'] : 0;
 if ($id > 0) {
     $stmt = $db->prepare('
-        SELECT 
+        SELECT
             a.id,
             a.title,
             a.slug,
@@ -22,6 +22,7 @@ if ($id > 0) {
             COALESCE(NULLIF(a.author_name, ""), u.name, "Admin") AS author,
             a.author_name,
             a.status,
+            COALESCE(a.edit_count, 0) AS edit_count,
             a.created_at,
             a.updated_at,
             a.published_at
@@ -43,7 +44,7 @@ $status = trim($_GET['status'] ?? '');
 $allowedStatuses = ['draft', 'pending', 'published', 'rejected'];
 
 $sql = '
-    SELECT 
+    SELECT
         a.id,
         a.title,
         a.slug,
@@ -54,6 +55,7 @@ $sql = '
         a.thumbnail,
         COALESCE(NULLIF(a.author_name, ""), u.name, "Admin") AS author,
         a.status,
+        COALESCE(a.edit_count, 0) AS edit_count,
         a.created_at,
         a.updated_at,
         a.published_at
@@ -74,9 +76,8 @@ $stmt = $db->prepare($sql);
 $stmt->execute($params);
 $articles = $stmt->fetchAll();
 
-// Real counts from database
 $countsRow = $db->query("
-    SELECT 
+    SELECT
         COUNT(*) AS total,
         COALESCE(SUM(CASE WHEN status = 'published' THEN 1 ELSE 0 END), 0) AS published,
         COALESCE(SUM(CASE WHEN status = 'draft' THEN 1 ELSE 0 END), 0) AS draft,
@@ -85,7 +86,6 @@ $countsRow = $db->query("
     FROM articles
 ")->fetch();
 
-// Also include pending updates from article_updates table
 $pendingUpdatesCount = (int)$db->query("SELECT COUNT(*) FROM article_updates WHERE status = 'pending'")->fetchColumn();
 
 respond(200, [

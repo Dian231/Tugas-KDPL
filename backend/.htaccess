@@ -1,0 +1,9 @@
+Options -Indexes
+
+<FilesMatch "\.(env|sql|bak|log|ini|md|lock|json|sh)$">
+    Require all denied
+</FilesMatch>
+
+<FilesMatch "^(config\.php|helpers\.php|schema\.sql|buat_admin\.php)$">
+    Require all denied
+</FilesMatch>
