@@ -37,9 +37,7 @@ if ($content === '') {
     $content = '<p>' . htmlspecialchars($summary, ENT_QUOTES, 'UTF-8') . '</p>';
 }
 
-if ($thumbnail !== '' && !preg_match('#^(https?://|/api/uploads/|uploads/)#i', $thumbnail)) {
-    respond(400, ['error' => 'URL thumbnail tidak valid.']);
-}
+$thumbnail = validate_and_resolve_thumbnail($thumbnail);
 
 $db = db();
 ensure_articles_content_schema($db);

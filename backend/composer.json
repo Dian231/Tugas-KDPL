@@ -6,6 +6,7 @@
     "php": ">=8.2",
     "ext-pdo": "*",
     "ext-pdo_mysql": "*",
+    "ext-curl": "*",
     "ext-mbstring": "*",
     "ext-dom": "*",
     "ext-fileinfo": "*",

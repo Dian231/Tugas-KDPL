@@ -45,8 +45,8 @@ if ($summary === '' && $content !== '') {
     $summary = mb_strlen($plain) > 220 ? mb_substr($plain, 0, 217) . '...' : $plain;
 }
 
-if ($thumbnail !== '' && !preg_match('#^(https?://|/api/uploads/|uploads/)#i', $thumbnail)) {
-    respond(400, ['error' => 'URL thumbnail tidak valid.']);
+if ($thumbnail !== '' && $thumbnail !== (string)($existing['thumbnail'] ?? '')) {
+    $thumbnail = validate_and_resolve_thumbnail($thumbnail);
 }
 
 if ($categoryId !== null) {

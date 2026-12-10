@@ -423,7 +423,12 @@ function ensure_articles_content_schema(PDO $db): void {
             $db->exec("ALTER TABLE articles ADD COLUMN content LONGTEXT NULL");
         }
         if (!in_array('thumbnail', $artCols)) {
-            $db->exec("ALTER TABLE articles ADD COLUMN thumbnail VARCHAR(255) NULL");
+            $db->exec("ALTER TABLE articles ADD COLUMN thumbnail VARCHAR(1000) NULL");
+        } else {
+            $thumbCol = $db->query("SHOW COLUMNS FROM articles LIKE 'thumbnail'")->fetch();
+            if ($thumbCol && stripos((string)($thumbCol['Type'] ?? ''), 'varchar(255)') !== false) {
+                $db->exec("ALTER TABLE articles MODIFY COLUMN thumbnail VARCHAR(1000) NULL");
+            }
         }
         if (!in_array('category_id', $artCols)) {
             $db->exec("ALTER TABLE articles ADD COLUMN category_id INT NULL");
@@ -912,4 +917,291 @@ function require_role_secure(string $role): array {
         respond(403, ['error' => 'Akses ditolak.']);
     }
     return $u;
+}
+
+function allowed_image_mimes(): array {
+    return [
+        'image/jpeg' => 'jpg',
+        'image/png'  => 'png',
+        'image/webp' => 'webp',
+        'image/gif'  => 'gif',
+    ];
+}
+
+function read_backend_env(string $key): ?string {
+    $val = getenv($key);
+    if ($val !== false) return (string)$val;
+    if (array_key_exists($key, $_ENV)) return (string)$_ENV[$key];
+    if (array_key_exists($key, $_SERVER)) return (string)$_SERVER[$key];
+    return null;
+}
+
+function cloudinary_config(): ?array {
+    $url = read_backend_env('CLOUDINARY_URL');
+    if ($url !== null && trim($url) !== '') {
+        $parts = parse_url(trim($url));
+        if ($parts !== false && ($parts['scheme'] ?? '') === 'cloudinary' && !empty($parts['host']) && !empty($parts['user']) && isset($parts['pass'])) {
+            return [
+                'cloud_name' => $parts['host'],
+                'api_key'    => rawurldecode($parts['user']),
+                'api_secret' => rawurldecode($parts['pass']),
+            ];
+        }
+    }
+
+    $cloudName = trim((string)(read_backend_env('CLOUDINARY_CLOUD_NAME') ?? ''));
+    $apiKey = trim((string)(read_backend_env('CLOUDINARY_API_KEY') ?? ''));
+    $apiSecret = trim((string)(read_backend_env('CLOUDINARY_API_SECRET') ?? ''));
+
+    if ($cloudName !== '' && $apiKey !== '' && $apiSecret !== '') {
+        return [
+            'cloud_name' => $cloudName,
+            'api_key'    => $apiKey,
+            'api_secret' => $apiSecret,
+        ];
+    }
+
+    return null;
+}
+
+function upload_image_to_cloudinary(string $filePath, string $mime, string $folder = 'wikiarena/thumbnails'): string {
+    $cfg = cloudinary_config();
+    if (!$cfg) {
+        throw new RuntimeException('Penyimpanan gambar permanen (Cloudinary) belum dikonfigurasi.');
+    }
+    if (!function_exists('curl_init')) {
+        throw new RuntimeException('Ekstensi cURL tidak tersedia di server.');
+    }
+
+    $timestamp = time();
+    $sigString = "folder={$folder}&timestamp={$timestamp}" . $cfg['api_secret'];
+    $signature = sha1($sigString);
+
+    $ext = allowed_image_mimes()[$mime] ?? 'jpg';
+    $uploadName = 'thumb_' . date('Ymd_His') . '_' . bin2hex(random_bytes(4)) . '.' . $ext;
+    $endpoint = 'https://api.cloudinary.com/v1_1/' . rawurlencode($cfg['cloud_name']) . '/image/upload';
+
+    $ch = curl_init($endpoint);
+    curl_setopt_array($ch, [
+        CURLOPT_POST           => true,
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_TIMEOUT        => 20,
+        CURLOPT_CONNECTTIMEOUT => 8,
+        CURLOPT_SSL_VERIFYPEER => true,
+        CURLOPT_SSL_VERIFYHOST => 2,
+        CURLOPT_POSTFIELDS     => [
+            'file'      => new CURLFile($filePath, $mime, $uploadName),
+            'api_key'   => $cfg['api_key'],
+            'timestamp' => (string)$timestamp,
+            'folder'    => $folder,
+            'signature' => $signature,
+        ],
+    ]);
+
+    $raw = curl_exec($ch);
+    $httpCode = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    $curlErr = curl_error($ch);
+    curl_close($ch);
+
+    if ($raw === false || $curlErr !== '') {
+        throw new RuntimeException('Gagal menghubungi layanan penyimpanan gambar.');
+    }
+
+    $decoded = json_decode($raw, true);
+    if ($httpCode < 200 || $httpCode >= 300 || empty($decoded['secure_url'])) {
+        throw new RuntimeException('Gagal mengunggah gambar ke layanan penyimpanan permanen.');
+    }
+
+    return (string)$decoded['secure_url'];
+}
+
+function is_public_ip_safe(string $host): bool {
+    $lower = strtolower(trim($host, "[] \t\n\r\0\x0B"));
+    if ($lower === '' || $lower === 'localhost' || str_ends_with($lower, '.local') || str_ends_with($lower, '.internal')) {
+        return false;
+    }
+
+    $flags = FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE;
+    if (filter_var($lower, FILTER_VALIDATE_IP) !== false) {
+        return filter_var($lower, FILTER_VALIDATE_IP, $flags) !== false;
+    }
+
+    $ips = [];
+    $v4 = @gethostbynamel($lower);
+    if (is_array($v4)) {
+        $ips = array_merge($ips, $v4);
+    }
+    if (function_exists('dns_get_record')) {
+        $v6 = @dns_get_record($lower, DNS_AAAA);
+        if (is_array($v6)) {
+            foreach ($v6 as $rec) {
+                if (!empty($rec['ipv6'])) {
+                    $ips[] = $rec['ipv6'];
+                }
+            }
+        }
+    }
+
+    if (empty($ips)) {
+        return false;
+    }
+
+    foreach ($ips as $ip) {
+        if (filter_var($ip, FILTER_VALIDATE_IP, $flags) === false) {
+            return false;
+        }
+    }
+    return true;
+}
+
+function fetch_and_validate_external_image(string $url, int $maxBytes = 5242880): array {
+    if (!function_exists('curl_init')) {
+        throw new RuntimeException('Ekstensi cURL tidak tersedia di server untuk memverifikasi URL gambar.');
+    }
+
+    $currentUrl = $url;
+    $maxRedirects = 3;
+
+    for ($hop = 0; $hop <= $maxRedirects; $hop++) {
+        $parts = parse_url($currentUrl);
+        $scheme = strtolower((string)($parts['scheme'] ?? ''));
+        $host = (string)($parts['host'] ?? '');
+        if (!in_array($scheme, ['http', 'https'], true) || $host === '' || !is_public_ip_safe($host)) {
+            throw new RuntimeException('URL gambar tidak diizinkan atau mengarah ke alamat internal.');
+        }
+
+        $tmpFile = tempnam(sys_get_temp_dir(), 'wa_img_');
+        if ($tmpFile === false) {
+            throw new RuntimeException('Gagal memproses file gambar sementara.');
+        }
+
+        $fp = fopen($tmpFile, 'wb');
+        if ($fp === false) {
+            @unlink($tmpFile);
+            throw new RuntimeException('Gagal membuka file sementara.');
+        }
+
+        $downloaded = 0;
+        $tooLarge = false;
+        $redirectLocation = null;
+
+        $ch = curl_init($currentUrl);
+        curl_setopt_array($ch, [
+            CURLOPT_FOLLOWLOCATION => false,
+            CURLOPT_TIMEOUT        => 10,
+            CURLOPT_CONNECTTIMEOUT => 5,
+            CURLOPT_SSL_VERIFYPEER => true,
+            CURLOPT_SSL_VERIFYHOST => 2,
+            CURLOPT_USERAGENT      => 'WikiArena-ImageVerifier/1.0',
+            CURLOPT_HTTPHEADER     => ['Accept: image/*,*/*;q=0.8'],
+            CURLOPT_HEADERFUNCTION => static function ($ch, string $headerLine) use (&$redirectLocation): int {
+                if (stripos($headerLine, 'Location:') === 0) {
+                    $redirectLocation = trim(substr($headerLine, 9));
+                }
+                return strlen($headerLine);
+            },
+            CURLOPT_WRITEFUNCTION  => static function ($ch, string $chunk) use ($fp, &$downloaded, &$tooLarge, $maxBytes): int {
+                $len = strlen($chunk);
+                $downloaded += $len;
+                if ($downloaded > $maxBytes) {
+                    $tooLarge = true;
+                    return 0;
+                }
+                fwrite($fp, $chunk);
+                return $len;
+            },
+        ]);
+
+        $ok = curl_exec($ch);
+        $httpCode = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+        fclose($fp);
+
+        if ($tooLarge) {
+            @unlink($tmpFile);
+            throw new RuntimeException('Ukuran gambar dari URL melebihi batas maksimal 5 MB.');
+        }
+
+        if (in_array($httpCode, [301, 302, 303, 307, 308], true) && $redirectLocation !== null && $redirectLocation !== '') {
+            @unlink($tmpFile);
+            if ($hop === $maxRedirects) {
+                throw new RuntimeException('URL gambar mengalami terlalu banyak redirect.');
+            }
+            if (str_starts_with($redirectLocation, '//')) {
+                $redirectLocation = $scheme . ':' . $redirectLocation;
+            } elseif (str_starts_with($redirectLocation, '/')) {
+                $portPart = isset($parts['port']) ? ':' . $parts['port'] : '';
+                $redirectLocation = $scheme . '://' . $host . $portPart . $redirectLocation;
+            }
+            $currentUrl = $redirectLocation;
+            continue;
+        }
+
+        if ($ok === false || $httpCode < 200 || $httpCode >= 300 || $downloaded === 0) {
+            @unlink($tmpFile);
+            throw new RuntimeException('URL gambar tidak dapat diakses (HTTP ' . ($httpCode ?: 'error') . ').');
+        }
+
+        $finfo = new finfo(FILEINFO_MIME_TYPE);
+        $mime = $finfo->file($tmpFile);
+        $allowed = allowed_image_mimes();
+        if (!isset($allowed[$mime]) || @getimagesize($tmpFile) === false) {
+            @unlink($tmpFile);
+            throw new RuntimeException('URL tidak mengarah ke file gambar yang valid (JPG, PNG, WEBP, atau GIF).');
+        }
+
+        return [
+            'tmp_path'  => $tmpFile,
+            'mime'      => $mime,
+            'ext'       => $allowed[$mime],
+            'final_url' => $currentUrl,
+        ];
+    }
+
+    throw new RuntimeException('URL gambar tidak dapat diverifikasi.');
+}
+
+function validate_and_resolve_thumbnail(string $thumbnail): string {
+    $clean = trim($thumbnail);
+    if ($clean === '') {
+        return '';
+    }
+
+    if (preg_match('#^(/api/uploads/|uploads/)#i', $clean)) {
+        return $clean;
+    }
+
+    if (str_starts_with($clean, '//')) {
+        $clean = 'https:' . $clean;
+    }
+
+    if (filter_var($clean, FILTER_VALIDATE_URL) === false) {
+        respond(400, ['error' => 'Format URL thumbnail tidak valid. Pastikan diawali http:// atau https://']);
+    }
+
+    $parts = parse_url($clean);
+    $scheme = strtolower((string)($parts['scheme'] ?? ''));
+    if (!in_array($scheme, ['http', 'https'], true)) {
+        respond(400, ['error' => 'URL thumbnail harus menggunakan protokol http:// atau https://']);
+    }
+
+    // Jika URL sudah berasal dari Cloudinary resmi, tidak perlu diunggah ulang
+    $host = strtolower((string)($parts['host'] ?? ''));
+    if ($host === 'res.cloudinary.com') {
+        return $clean;
+    }
+
+    try {
+        $fetched = fetch_and_validate_external_image($clean);
+        try {
+            if (cloudinary_config() !== null) {
+                return upload_image_to_cloudinary($fetched['tmp_path'], $fetched['mime']);
+            }
+            return $fetched['final_url'];
+        } finally {
+            @unlink($fetched['tmp_path']);
+        }
+    } catch (Throwable $e) {
+        respond(400, ['error' => $e->getMessage()]);
+    }
 }

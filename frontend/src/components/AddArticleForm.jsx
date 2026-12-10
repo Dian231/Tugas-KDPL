@@ -112,6 +112,7 @@ export default function AddArticleForm() {
       setError(err.message || 'Gagal mengunggah thumbnail.');
     } finally {
       setUploadingThumb(false);
+      e.target.value = '';
     }
   };
 

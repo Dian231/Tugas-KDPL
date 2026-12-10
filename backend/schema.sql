@@ -25,7 +25,7 @@ CREATE TABLE IF NOT EXISTS articles (
   category_id INT NULL,
   summary TEXT NOT NULL,
   content LONGTEXT NULL,
-  thumbnail VARCHAR(255) NULL,
+  thumbnail VARCHAR(1000) NULL,
   user_id INT NULL DEFAULT NULL,
   author_name VARCHAR(120) NULL,
   status ENUM('draft','pending','published','rejected') NOT NULL DEFAULT 'published',
