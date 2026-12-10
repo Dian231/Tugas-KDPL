@@ -3,6 +3,9 @@ import { Routes, Route, useLocation } from 'react-router-dom';
 import { api } from './api';
 import ProtectedRoute from './ProtectedRoute';
 import Home from './pages/Home';
+import MatchesPage from './pages/MatchesPage';
+import TeamsRankingsPage from './pages/TeamsRankingsPage';
+import TournamentsPage from './pages/TournamentsPage';
 import ArticleDetail from './pages/ArticleDetail';
 import Login from './pages/Login';
 import Register from './pages/Register';
@@ -21,6 +24,9 @@ function App() {
   useEffect(() => {
     const getPageTitle = (path) => {
       if (path === '/') return 'Beranda';
+      if (path === '/matches') return 'Jadwal & Hasil Pertandingan';
+      if (path === '/tournaments') return 'Turnamen Esports';
+      if (path === '/teams') return 'Direktori Tim Esports';
       if (path.startsWith('/article/')) return 'Detail Artikel';
       if (path === '/admin') return 'Dashboard Admin';
       if (path === '/admin/logs') return 'Log Aktivitas & Analitik';
@@ -50,17 +56,18 @@ function App() {
       <main className="wrap">
         <Routes>
           <Route path="/" element={<Home />} />
+          <Route path="/matches" element={<MatchesPage />} />
+          <Route path="/tournaments" element={<TournamentsPage />} />
+          <Route path="/teams" element={<TeamsRankingsPage mode="teams" />} />
           <Route path="/article/:slug" element={<ArticleDetail />} />
           <Route path="/login" element={<Login portal="visitor" />} />
           <Route path="/register" element={<Register />} />
           <Route path="/admin/login" element={<Login portal="admin" />} />
 
-          {/* User Contribution Routes (wajib login role visitor) */}
           <Route path="/akun" element={<ProtectedRoute role="visitor"><VisitorDashboard /></ProtectedRoute>} />
           <Route path="/kontribusi/buat" element={<ProtectedRoute role="visitor"><UserContributeForm /></ProtectedRoute>} />
           <Route path="/kontribusi/edit/:slug" element={<ProtectedRoute role="visitor"><UserContributeForm /></ProtectedRoute>} />
 
-          {/* Admin routes (wajib login role admin) */}
           <Route path="/admin" element={<ProtectedRoute role="admin"><AdminDashboard /></ProtectedRoute>} />
           <Route path="/admin/create" element={<ProtectedRoute role="admin"><AdminDashboard /></ProtectedRoute>} />
           <Route path="/admin/edit/:id" element={<ProtectedRoute role="admin"><AdminDashboard /></ProtectedRoute>} />

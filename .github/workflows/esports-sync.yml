@@ -1,0 +1,24 @@
+name: Sync Esports Matches and Tournaments
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger WikiArena Esports Sync
+        env:
+          BACKEND_URL: ${{ secrets.BACKEND_URL }}
+          ESPORTS_SYNC_SECRET: ${{ secrets.ESPORTS_SYNC_SECRET }}
+        run: |
+          if [ -z "$BACKEND_URL" ] || [ -z "$ESPORTS_SYNC_SECRET" ]; then
+            echo "BACKEND_URL atau ESPORTS_SYNC_SECRET belum diatur di GitHub Secrets."
+            exit 0
+          fi
+          curl --fail --silent --show-error -X POST \
+            -H "X-Sync-Secret: $ESPORTS_SYNC_SECRET" \
+            -H "Content-Type: application/json" \
+            "${BACKEND_URL%/}/sync_esports.php"

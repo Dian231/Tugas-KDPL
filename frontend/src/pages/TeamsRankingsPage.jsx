@@ -1,22 +1,88 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
 import './PublicPages.css';
 
-const GAME_FILTERS = ['ALL', 'Mobile Legends', 'Valorant', 'PUBG Mobile', 'Free Fire', 'Dota 2', 'League of Legends'];
+const GAME_FILTERS = [
+  'ALL',
+  'Mobile Legends',
+  'Valorant',
+  'Dota 2',
+  'Counter-Strike 2',
+  'PUBG Mobile',
+  'League of Legends',
+];
+
+function TeamLogo({ name, logoUrl }) {
+  const [err, setErr] = useState(false);
+  const initials = (name || '?')
+    .split(/\s+/)
+    .map((w) => w[0])
+    .join('')
+    .slice(0, 2)
+    .toUpperCase();
+
+  if (logoUrl && !err) {
+    return <img src={logoUrl} alt={name} className="es-team-logo" onError={() => setErr(true)} />;
+  }
+  return <span className="es-team-fallback">{initials}</span>;
+}
 
 export default function TeamsRankingsPage({ mode = 'teams' }) {
   const [teams, setTeams] = useState([]);
+  const [matches, setMatches] = useState([]);
   const [gameFilter, setGameFilter] = useState('ALL');
+  const [selectedTeam, setSelectedTeam] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
   useEffect(() => {
+    let active = true;
     setLoading(true);
-    api
-      .teams(gameFilter !== 'ALL' ? { game: gameFilter } : {})
-      .then((d) => setTeams(Array.isArray(d.teams) ? d.teams : []))
-      .catch(() => setTeams([]))
-      .finally(() => setLoading(false));
+    setError('');
+    const params = gameFilter !== 'ALL' ? { game: gameFilter } : {};
+
+    Promise.all([api.teams(params), api.matches(params)])
+      .then(([teamRes, matchRes]) => {
+        if (!active) return;
+        setTeams(Array.isArray(teamRes.teams) ? teamRes.teams : []);
+        setMatches(Array.isArray(matchRes.matches) ? matchRes.matches : []);
+        setSelectedTeam(null);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setError(err.message || 'Gagal memuat data tim.');
+        setTeams([]);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
   }, [gameFilter]);
+
+  const hasVerifiedRankings = useMemo(
+    () => teams.some((t) => Number(t.ranking_points) > 0 || Number(t.wins) > 0 || Number(t.losses) > 0),
+    [teams]
+  );
+
+  const teamStatsMap = useMemo(() => {
+    const map = new Map();
+    matches.forEach((m) => {
+      [m.team_a, m.team_b].forEach((teamName) => {
+        if (!teamName) return;
+        const key = teamName.toLowerCase();
+        if (!map.has(key)) {
+          map.set(key, { tournaments: new Set(), matches: [] });
+        }
+        const entry = map.get(key);
+        if (m.tournament_name) entry.tournaments.add(m.tournament_name);
+        entry.matches.push(m);
+      });
+    });
+    return map;
+  }, [matches]);
 
   const isRankings = mode === 'rankings';
 
@@ -25,11 +91,7 @@ export default function TeamsRankingsPage({ mode = 'teams' }) {
       <div className="pub-header">
         <div>
           <h1>{isRankings ? 'Peringkat Tim Esports' : 'Direktori Tim Esports'}</h1>
-          <p>
-            {isRankings
-              ? 'Peringkat kompetitif tim berdasarkan poin dan rekor kemenangan.'
-              : 'Daftar tim esports profesional dari berbagai divisi game.'}
-          </p>
+          <p>Daftar tim esports profesional, partisipasi turnamen, dan riwayat pertandingan.</p>
         </div>
       </div>
 
@@ -46,8 +108,12 @@ export default function TeamsRankingsPage({ mode = 'teams' }) {
         ))}
       </div>
 
+      {error && <div className="es-error">{error}</div>}
+
       <section className="pub-panel">
-        <div className="pub-panel__head">{isRankings ? 'Global Team Rankings' : 'Registered Teams'}</div>
+        <div className="pub-panel__head">
+          {hasVerifiedRankings ? 'Tim & Peringkat Terverifikasi' : 'Direktori Tim Terdaftar'}
+        </div>
         {loading ? (
           <div className="pub-empty">Memuat data tim…</div>
         ) : teams.length === 0 ? (
@@ -59,30 +125,115 @@ export default function TeamsRankingsPage({ mode = 'teams' }) {
             <table className="pub-table">
               <thead>
                 <tr>
-                  <th>#</th>
-                  <th>Nama Tim</th>
+                  <th>{hasVerifiedRankings ? 'Rank' : '#'}</th>
+                  <th>Tim</th>
                   <th>Game</th>
                   <th>Region</th>
-                  <th>W - L</th>
-                  <th>Poin</th>
+                  <th>Turnamen</th>
+                  {hasVerifiedRankings && (
+                    <>
+                      <th>W - L</th>
+                      <th>Poin</th>
+                    </>
+                  )}
+                  <th>Riwayat</th>
                 </tr>
               </thead>
               <tbody>
-                {teams.map((t, idx) => (
-                  <tr key={t.id}>
-                    <td>#{idx + 1}</td>
-                    <td><strong>{t.name}</strong> {t.short_name ? `(${t.short_name})` : ''}</td>
-                    <td>{t.game}</td>
-                    <td>{t.region || '—'}</td>
-                    <td>{t.wins}W - {t.losses}L</td>
-                    <td><strong>{t.ranking_points}</strong></td>
-                  </tr>
-                ))}
+                {teams.map((t, idx) => {
+                  const info = teamStatsMap.get((t.name || '').toLowerCase());
+                  const tournCount = info ? info.tournaments.size : 0;
+                  const matchCount = info ? info.matches.length : 0;
+                  const hasRank = Number(t.ranking_points) > 0 || Number(t.wins) > 0 || Number(t.losses) > 0;
+                  const isSelected = selectedTeam?.id === t.id;
+
+                  return (
+                    <tr key={t.id}>
+                      <td>{hasRank ? `#${idx + 1}` : idx + 1}</td>
+                      <td>
+                        <div className="es-team-cell">
+                          <TeamLogo name={t.name} logoUrl={t.logo_url} />
+                          <div>
+                            <strong>{t.name}</strong>
+                            {t.short_name ? <span className="es-short-tag"> ({t.short_name})</span> : null}
+                          </div>
+                        </div>
+                      </td>
+                      <td>{t.game}</td>
+                      <td>{t.region || '—'}</td>
+                      <td>{tournCount > 0 ? `${tournCount} turnamen` : '—'}</td>
+                      {hasVerifiedRankings && (
+                        <>
+                          <td>{hasRank ? `${t.wins}W - ${t.losses}L` : '—'}</td>
+                          <td><strong>{hasRank ? t.ranking_points : '—'}</strong></td>
+                        </>
+                      )}
+                      <td>
+                        {matchCount > 0 ? (
+                          <button
+                            type="button"
+                            className={`pub-pill ${isSelected ? 'is-active' : ''}`}
+                            onClick={() => setSelectedTeam(isSelected ? null : t)}
+                          >
+                            {isSelected ? 'Tutup' : `Lihat (${matchCount})`}
+                          </button>
+                        ) : (
+                          <span className="muted">—</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
         )}
       </section>
+
+      {selectedTeam && (
+        <section className="pub-panel">
+          <div className="pub-panel__head">
+            Partisipasi &amp; Riwayat Pertandingan — {selectedTeam.name}
+          </div>
+          {(() => {
+            const info = teamStatsMap.get((selectedTeam.name || '').toLowerCase());
+            if (!info || info.matches.length === 0) {
+              return <div className="pub-empty">Belum ada riwayat pertandingan tercatat.</div>;
+            }
+            return (
+              <div className="es-team-detail">
+                <div className="es-tourn-chips">
+                  {Array.from(info.tournaments).map((tn) => (
+                    <span key={tn} className="es-game-tag">{tn}</span>
+                  ))}
+                </div>
+                <div className="pub-table-wrap">
+                  <table className="pub-table">
+                    <thead>
+                      <tr>
+                        <th>Turnamen</th>
+                        <th>Pertandingan</th>
+                        <th>Skor</th>
+                        <th>Status</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {info.matches.map((m) => (
+                        <tr key={m.id}>
+                          <td>{m.tournament_name}</td>
+                          <td><strong>{m.team_a}</strong> vs <strong>{m.team_b}</strong></td>
+                          <td>{m.status === 'upcoming' ? '—' : `${m.score_a ?? 0} : ${m.score_b ?? 0}`}</td>
+                          <td><span className={`es-badge es-badge--${m.status}`}>{m.status.toUpperCase()}</span></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            );
+          })()}
+        </section>
+      )}
     </div>
   );
 }

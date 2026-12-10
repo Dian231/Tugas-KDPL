@@ -1296,3 +1296,134 @@ function validate_and_resolve_thumbnail(string $thumbnail): string {
         respond(400, ['error' => $e->getMessage()]);
     }
 }
+
+function ensure_esports_schema(PDO $db): void {
+    static $checked = false;
+    if ($checked) return;
+    $checked = true;
+    try {
+        $db->exec("
+            CREATE TABLE IF NOT EXISTS tournaments (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                external_id VARCHAR(80) NULL UNIQUE,
+                name VARCHAR(200) NOT NULL,
+                slug VARCHAR(220) NULL,
+                game VARCHAR(80) NOT NULL,
+                tier VARCHAR(30) NULL,
+                region VARCHAR(60) NULL,
+                prize_pool VARCHAR(100) NULL,
+                logo_url VARCHAR(500) NULL,
+                begin_at DATETIME NULL,
+                end_at DATETIME NULL,
+                status ENUM('upcoming','running','completed') NOT NULL DEFAULT 'upcoming',
+                source VARCHAR(40) NOT NULL DEFAULT 'pandascore',
+                updated_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                INDEX idx_tourn_game_status (game, status),
+                INDEX idx_tourn_begin (begin_at)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+        ");
+
+        $db->exec("
+            CREATE TABLE IF NOT EXISTS teams (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                external_id VARCHAR(80) NULL UNIQUE,
+                name VARCHAR(150) NOT NULL,
+                short_name VARCHAR(40) NULL,
+                game VARCHAR(80) NOT NULL,
+                region VARCHAR(60) NULL,
+                logo_url VARCHAR(500) NULL,
+                ranking_points INT NOT NULL DEFAULT 0,
+                wins INT NOT NULL DEFAULT 0,
+                losses INT NOT NULL DEFAULT 0,
+                updated_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                INDEX idx_teams_game (game)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+        ");
+
+        $db->exec("
+            CREATE TABLE IF NOT EXISTS matches (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                external_id VARCHAR(80) NULL UNIQUE,
+                tournament_id INT NULL,
+                tournament_name VARCHAR(200) NOT NULL,
+                game VARCHAR(80) NOT NULL,
+                team_a VARCHAR(120) NOT NULL,
+                team_a_logo VARCHAR(500) NULL,
+                team_b VARCHAR(120) NOT NULL,
+                team_b_logo VARCHAR(500) NULL,
+                score_a INT NOT NULL DEFAULT 0,
+                score_b INT NOT NULL DEFAULT 0,
+                winner VARCHAR(120) NULL,
+                best_of TINYINT NULL,
+                stream_url VARCHAR(500) NULL,
+                match_time DATETIME NOT NULL,
+                status ENUM('upcoming','live','completed') NOT NULL DEFAULT 'upcoming',
+                last_synced_at TIMESTAMP NULL DEFAULT NULL,
+                updated_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                INDEX idx_matches_status_time (status, match_time),
+                INDEX idx_matches_game (game)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+        ");
+
+        $teamCols = $db->query("SHOW COLUMNS FROM teams")->fetchAll(PDO::FETCH_COLUMN);
+        if (!in_array('external_id', $teamCols, true)) {
+            $db->exec("ALTER TABLE teams ADD COLUMN external_id VARCHAR(80) NULL UNIQUE AFTER id");
+        }
+
+        $matchCols = $db->query("SHOW COLUMNS FROM matches")->fetchAll(PDO::FETCH_COLUMN);
+        if (!in_array('external_id', $matchCols, true)) {
+            $db->exec("ALTER TABLE matches ADD COLUMN external_id VARCHAR(80) NULL UNIQUE AFTER id");
+        }
+        if (!in_array('tournament_id', $matchCols, true)) {
+            $db->exec("ALTER TABLE matches ADD COLUMN tournament_id INT NULL AFTER external_id");
+        }
+        if (!in_array('best_of', $matchCols, true)) {
+            $db->exec("ALTER TABLE matches ADD COLUMN best_of TINYINT NULL AFTER winner");
+        }
+        if (!in_array('stream_url', $matchCols, true)) {
+            $db->exec("ALTER TABLE matches ADD COLUMN stream_url VARCHAR(500) NULL AFTER best_of");
+        }
+        if (!in_array('last_synced_at', $matchCols, true)) {
+            $db->exec("ALTER TABLE matches ADD COLUMN last_synced_at TIMESTAMP NULL DEFAULT NULL AFTER status");
+        }
+
+        $db->exec("
+            CREATE TABLE IF NOT EXISTS esports_sync_state (
+                sync_key VARCHAR(80) PRIMARY KEY,
+                last_synced_at DATETIME NULL,
+                next_allowed_at DATETIME NULL,
+                last_status VARCHAR(30) NOT NULL DEFAULT 'idle',
+                rate_limit_remaining INT NULL,
+                last_error VARCHAR(255) NULL,
+                payload_json MEDIUMTEXT NULL,
+                updated_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+        ");
+
+        $syncCols = $db->query("SHOW COLUMNS FROM esports_sync_state")->fetchAll(PDO::FETCH_COLUMN);
+        if (!in_array('payload_json', $syncCols, true)) {
+            $db->exec("ALTER TABLE esports_sync_state ADD COLUMN payload_json MEDIUMTEXT NULL AFTER last_error");
+        }
+
+        $db->exec("
+            CREATE TABLE IF NOT EXISTS esports_sync_logs (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                sync_type VARCHAR(60) NOT NULL,
+                status ENUM('success','skipped','rate_limited','error') NOT NULL DEFAULT 'success',
+                items_fetched INT NOT NULL DEFAULT 0,
+                items_upserted INT NOT NULL DEFAULT 0,
+                duration_ms INT NOT NULL DEFAULT 0,
+                http_status INT NULL,
+                message VARCHAR(500) NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                INDEX idx_sync_logs_created (created_at),
+                INDEX idx_sync_logs_type (sync_type)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+        ");
+    } catch (Exception $e) {
+        error_log('ensure_esports_schema error: ' . $e->getMessage());
+    }
+}

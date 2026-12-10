@@ -82,4 +82,17 @@ export const api = {
 
   securityAudit: (qs = '') => request(`/security_audit.php${qs}`),
   securityAuditPost: (data) => request('/security_audit.php', { method: 'POST', body: JSON.stringify(data) }),
+
+  matches: (params = {}) => {
+    const qs = new URLSearchParams(params).toString();
+    return request(`/matches.php${qs ? `?${qs}` : ''}`);
+  },
+  teams: (params = {}) => {
+    const qs = new URLSearchParams(params).toString();
+    return request(`/teams.php${qs ? `?${qs}` : ''}`);
+  },
+  tournaments: (params = {}) => {
+    const qs = new URLSearchParams(params).toString();
+    return request(`/tournaments.php${qs ? `?${qs}` : ''}`);
+  },
 };

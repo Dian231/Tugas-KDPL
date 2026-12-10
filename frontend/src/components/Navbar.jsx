@@ -18,8 +18,10 @@ export default function Navbar() {
       </div>
       <nav className="navbar__menu">
         <Link to="/" className="navbar__link">Beranda</Link>
+        <Link to="/matches" className="navbar__link">Pertandingan</Link>
+        <Link to="/tournaments" className="navbar__link">Turnamen</Link>
+        <Link to="/teams" className="navbar__link">Tim</Link>
 
-        {/* Kondisi Guest (Belum Login) */}
         {!user && (
           <>
             <Link to="/login" className="navbar__link">Masuk</Link>
@@ -28,7 +30,6 @@ export default function Navbar() {
           </>
         )}
 
-        {/* Kondisi User Login (Role: visitor / kontributor) */}
         {user && user.role === 'visitor' && (
           <>
             <Link to="/kontribusi/buat" className="navbar__link" style={{ color: '#ff8533', fontWeight: 700 }}>
@@ -40,7 +41,6 @@ export default function Navbar() {
           </>
         )}
 
-        {/* Kondisi Admin */}
         {user && user.role === 'admin' && (
           <>
             <Link to="/admin" className="navbar__link" style={{ color: '#ff8533', fontWeight: 700 }}>
