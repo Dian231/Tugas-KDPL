@@ -3,11 +3,15 @@ import { Link } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../AuthContext';
 import { subscribeArticlesUpdated } from '../utils/articleSync';
+import './Home.css';
 
 export default function Home() {
   const { user } = useAuth();
   const [articles, setArticles] = useState([]);
   const [categories, setCategories] = useState([]);
+  const [liveMatches, setLiveMatches] = useState([]);
+  const [tournaments, setTournaments] = useState([]);
+  const [teams, setTeams] = useState([]);
   const [search, setSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('ALL');
   const [error, setError] = useState('');
@@ -27,6 +31,9 @@ export default function Home() {
   useEffect(() => {
     loadArticles();
     api.categories().then((c) => setCategories(c.categories || [])).catch(() => {});
+    api.matches({ status: 'live' }).then((m) => setLiveMatches(Array.isArray(m.matches) ? m.matches : [])).catch(() => {});
+    api.tournaments().then((t) => setTournaments(Array.isArray(t.tournaments) ? t.tournaments : [])).catch(() => {});
+    api.teams().then((tm) => setTeams(Array.isArray(tm.teams) ? tm.teams : [])).catch(() => {});
     const unsubscribe = subscribeArticlesUpdated(loadArticles, 3000);
     return unsubscribe;
   }, [loadArticles]);
@@ -45,211 +52,272 @@ export default function Home() {
     });
   }, [articles, search, selectedCategory]);
 
+  const featuredArticles = useMemo(() => articles.slice(0, 3), [articles]);
+  const featuredTournaments = useMemo(() => tournaments.slice(0, 4), [tournaments]);
+  const popularTeams = useMemo(() => teams.slice(0, 6), [teams]);
+
+  const popularGames = useMemo(() => {
+    const counts = new Map();
+    articles.forEach((a) => {
+      if (a.game) counts.set(a.game, (counts.get(a.game) || 0) + 1);
+    });
+    const list = categories.length > 0
+      ? categories.map((c) => ({ name: c.name, count: counts.get(c.name) || 0 }))
+      : Array.from(counts.entries()).map(([name, count]) => ({ name, count }));
+    return list.slice(0, 8);
+  }, [categories, articles]);
+
   return (
-    <section className="wrap" style={{ maxWidth: '1120px', margin: '1.75rem auto 3rem auto' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '1rem' }}>
-        <div>
-          <h1>Ensiklopedia esport</h1>
-          <p className="lead">Baca artikel tim, turnamen, dan game kompetitif. Tidak perlu akun.</p>
-        </div>
+    <div className="wa-home">
+      <section className="wa-hero">
+        <div className="wa-hero__glow" aria-hidden="true" />
+        <div className="wa-hero__content">
+          <span className="wa-badge wa-badge--lime">WIKIARENA — ESPORTS HUB</span>
+          <h1>Discover the World of <span>Esports</span></h1>
+          <p className="wa-hero__desc">
+            Ensiklopedia esports, jadwal &amp; skor pertandingan, informasi turnamen, serta direktori tim kompetitif dalam satu platform modern.
+          </p>
 
-        {/* Tombol aksi hanya untuk user login & admin */}
-        {user && user.role === 'visitor' && (
-          <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
-            <Link
-              to="/kontribusi/buat"
-              style={{
-                background: '#ff6600',
-                color: '#fff',
-                padding: '0.6rem 1rem',
-                borderRadius: '8px',
-                textDecoration: 'none',
-                fontWeight: 700,
-                fontSize: '0.9rem',
-              }}
-            >
-              + Buat Artikel
-            </Link>
-            <Link
-              to="/akun"
-              style={{
-                background: '#25273c',
-                border: '1px solid #334155',
-                color: '#e2e8f0',
-                padding: '0.6rem 1rem',
-                borderRadius: '8px',
-                textDecoration: 'none',
-                fontWeight: 600,
-                fontSize: '0.9rem',
-              }}
-            >
-              Kontribusi Saya
-            </Link>
+          <div className="wa-hero__ctas">
+            <a href="#articles" className="wa-btn wa-btn--primary">Jelajahi Artikel</a>
+            <Link to="/matches" className="wa-btn wa-btn--secondary">Live &amp; Jadwal Match</Link>
+            {user && user.role === 'visitor' && (
+              <>
+                <Link to="/kontribusi/buat" className="wa-btn wa-btn--secondary">+ Buat Artikel</Link>
+                <Link to="/akun" className="wa-btn wa-btn--secondary">Kontribusi Saya</Link>
+              </>
+            )}
+            {user && user.role === 'admin' && (
+              <Link to="/admin" className="wa-btn wa-btn--secondary">Dashboard Admin</Link>
+            )}
           </div>
-        )}
 
-        {user && user.role === 'admin' && (
-          <Link
-            to="/admin"
-            style={{
-              background: '#ff6600',
-              color: '#fff',
-              padding: '0.6rem 1rem',
-              borderRadius: '8px',
-              textDecoration: 'none',
-              fontWeight: 700,
-              fontSize: '0.9rem',
-            }}
-          >
-            Dashboard Admin
-          </Link>
-        )}
-      </div>
-
-      {/* Pencarian & Filter Kategori (tersedia untuk semua termasuk Guest) */}
-      <div
-        style={{
-          display: 'flex',
-          gap: '0.75rem',
-          flexWrap: 'wrap',
-          marginTop: '1.25rem',
-          padding: '0.85rem',
-          background: '#25273c',
-          border: '1px solid #2e2f44',
-          borderRadius: '10px',
-        }}
-      >
-        <input
-          type="text"
-          placeholder="Cari judul artikel, topik, atau penulis…"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          style={{ flex: '1 1 260px' }}
-        />
-        <select
-          value={selectedCategory}
-          onChange={(e) => setSelectedCategory(e.target.value)}
-          style={{
-            padding: '0.6rem 0.85rem',
-            background: '#2c2d3a',
-            border: '1px solid #2e2f44',
-            borderRadius: '4px',
-            color: '#e0e0e6',
-            font: 'inherit',
-          }}
-        >
-          <option value="ALL">Semua Kategori</option>
-          {categories.map((c) => (
-            <option key={c.id} value={c.name}>{c.name}</option>
-          ))}
-        </select>
-      </div>
-
-      {error && <p className="error" style={{ marginTop: '1rem' }}>{error}</p>}
-      {loading && <p className="state">Memuat artikel…</p>}
-
-      {!loading && filteredArticles.length === 0 && !error && (
-        <p className="state">Tidak ada artikel yang sesuai atau belum ada artikel diterbitkan.</p>
-      )}
-
-      <div
-        className="list"
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fill, minmax(310px, 1fr))',
-          gap: '1.25rem',
-          marginTop: '1.5rem',
-        }}
-      >
-        {filteredArticles.map((a) => {
-          const articleUrl = `/article/${a.slug || a.id}`;
-          const dateStr = new Date(a.published_at || a.created_at).toLocaleDateString('id-ID', {
-            day: 'numeric',
-            month: 'short',
-            year: 'numeric',
-          });
-
-          return (
-            <article
-              key={a.id}
-              className="card"
-              style={{
-                display: 'flex',
-                flexDirection: 'column',
-                justifyContent: 'space-between',
-                marginBottom: 0,
-                padding: 0,
-                overflow: 'hidden',
-              }}
+          <div className="wa-search-bar">
+            <input
+              type="search"
+              placeholder="Cari judul artikel, topik, atau penulis…"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              aria-label="Cari artikel"
+            />
+            <select
+              value={selectedCategory}
+              onChange={(e) => setSelectedCategory(e.target.value)}
+              aria-label="Filter kategori"
             >
-              <div>
-                {a.thumbnail && (
-                  <Link to={articleUrl} style={{ display: 'block' }}>
-                    <img
-                      src={a.thumbnail}
-                      alt={a.title}
-                      style={{
-                        width: '100%',
-                        height: '175px',
-                        objectFit: 'cover',
-                        display: 'block',
-                      }}
-                    />
-                  </Link>
-                )}
-                <div style={{ padding: '1rem 1.1rem 0.75rem 1.1rem' }}>
-                  <span className="tag">{a.game}</span>
-                  <h2 style={{ margin: '0.4rem 0 0.5rem 0', fontSize: '1.25rem' }}>
-                    <Link to={articleUrl} style={{ color: 'inherit', textDecoration: 'none' }}>
-                      {a.title}
-                    </Link>
-                  </h2>
-                  <p style={{ fontSize: '0.92rem', lineHeight: 1.55 }}>{a.summary}</p>
-                </div>
-              </div>
+              <option value="ALL">Semua Kategori</option>
+              {categories.map((c) => (
+                <option key={c.id} value={c.name}>{c.name}</option>
+              ))}
+            </select>
+          </div>
+        </div>
+      </section>
 
-              <div
-                style={{
-                  padding: '0.75rem 1.1rem 1rem 1.1rem',
-                  borderTop: '1px solid var(--border)',
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  fontSize: '0.8rem',
-                  color: 'var(--text-muted)',
-                  gap: '0.5rem',
-                  flexWrap: 'wrap',
-                }}
+      <div className="wa-container">
+        {popularGames.length > 0 && (
+          <section className="wa-section">
+            <div className="wa-section__head">
+              <h2>Popular Games</h2>
+              <button
+                type="button"
+                className="wa-link-btn"
+                onClick={() => setSelectedCategory('ALL')}
               >
-                <span>
-                  {a.author || 'Tim EsportWiki'} • {dateStr} • Diedit {a.edit_count ?? 0} kali
-                </span>
-                <div style={{ display: 'flex', gap: '0.65rem', alignItems: 'center' }}>
-                  {user && user.role === 'visitor' && (
-                    <Link
-                      to={`/kontribusi/edit/${a.slug || a.id}`}
-                      style={{ color: '#38bdf8', fontWeight: 600, textDecoration: 'none' }}
-                    >
-                      ✏️ Edit
+                Reset Filter
+              </button>
+            </div>
+            <div className="wa-games-strip">
+              {popularGames.map((g) => (
+                <button
+                  key={g.name}
+                  type="button"
+                  className={`wa-game-chip ${selectedCategory === g.name ? 'is-active' : ''}`}
+                  onClick={() => setSelectedCategory(selectedCategory === g.name ? 'ALL' : g.name)}
+                >
+                  <span className="wa-game-chip__name">{g.name}</span>
+                  <span className="wa-game-chip__count">{g.count} artikel</span>
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {featuredArticles.length > 0 && (
+          <section className="wa-section">
+            <div className="wa-section__head">
+              <h2>Featured Articles</h2>
+              <a href="#articles" className="wa-section__link">Lihat semua →</a>
+            </div>
+            <div className="wa-featured-grid">
+              {featuredArticles.map((a) => (
+                <Link key={a.id} to={`/article/${a.slug || a.id}`} className="wa-featured-card">
+                  <div className="wa-card-thumb">
+                    {a.thumbnail ? (
+                      <img src={a.thumbnail} alt={a.title} />
+                    ) : (
+                      <div className="wa-card-thumb__fallback">{(a.game || 'EW').slice(0, 2).toUpperCase()}</div>
+                    )}
+                    <span className="wa-card-cat">{a.game}</span>
+                  </div>
+                  <div className="wa-card-body">
+                    <h3>{a.title}</h3>
+                    <p>{a.summary}</p>
+                    <div className="wa-card-foot">
+                      <span>{a.author || 'Admin'}</span>
+                      <span className="wa-card-read">Baca →</span>
+                    </div>
+                  </div>
+                </Link>
+              ))}
+            </div>
+          </section>
+        )}
+
+        <section id="articles" className="wa-section">
+          <div className="wa-section__head">
+            <h2>Latest Articles</h2>
+            <span className="wa-muted">{filteredArticles.length} artikel</span>
+          </div>
+
+          {loading ? (
+            <div className="wa-state-box">Memuat artikel…</div>
+          ) : error ? (
+            <div className="wa-state-box wa-state-box--error">{error}</div>
+          ) : filteredArticles.length === 0 ? (
+            <div className="wa-state-box">Tidak ada artikel yang sesuai atau belum ada artikel diterbitkan.</div>
+          ) : (
+            <div className="wa-articles-grid">
+              {filteredArticles.map((a) => {
+                const dateStr = new Date(a.published_at || a.created_at).toLocaleDateString('id-ID', {
+                  day: 'numeric',
+                  month: 'short',
+                  year: 'numeric',
+                });
+                return (
+                  <article key={a.id} className="wa-article-card">
+                    <Link to={`/article/${a.slug || a.id}`} className="wa-article-card__link">
+                      <div className="wa-card-thumb">
+                        {a.thumbnail ? (
+                          <img src={a.thumbnail} alt={a.title} />
+                        ) : (
+                          <div className="wa-card-thumb__fallback">{(a.game || 'EW').slice(0, 2).toUpperCase()}</div>
+                        )}
+                        <span className="wa-card-cat">{a.game}</span>
+                      </div>
+                      <div className="wa-card-body">
+                        <h3>{a.title}</h3>
+                        <p>{a.summary}</p>
+                        <div className="wa-card-foot">
+                          <span>{a.author || 'Tim WikiArena'} • {dateStr}</span>
+                          <span className="wa-card-read">Baca →</span>
+                        </div>
+                      </div>
                     </Link>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </section>
+
+        <section className="wa-section">
+          <div className="wa-section__head">
+            <h2>Live Matches</h2>
+            <Link to="/matches" className="wa-section__link">Semua Pertandingan →</Link>
+          </div>
+          {liveMatches.length === 0 ? (
+            <div className="wa-state-box">
+              Tidak ada pertandingan live saat ini. Cek jadwal &amp; hasil terbaru di halaman{' '}
+              <Link to="/matches">Pertandingan</Link>.
+            </div>
+          ) : (
+            <div className="wa-mini-grid">
+              {liveMatches.slice(0, 4).map((m) => (
+                <Link key={m.id} to="/matches" className="wa-mini-card wa-mini-card--live">
+                  <div className="wa-mini-card__top">
+                    <span className="wa-badge wa-badge--lime">LIVE</span>
+                    <span>{m.game}</span>
+                  </div>
+                  <div className="wa-mini-card__teams">
+                    <span>{m.team_a}</span>
+                    <strong>{m.score_a ?? 0} : {m.score_b ?? 0}</strong>
+                    <span>{m.team_b}</span>
+                  </div>
+                  <div className="wa-mini-card__sub">{m.tournament_name}</div>
+                </Link>
+              ))}
+            </div>
+          )}
+        </section>
+
+        <section className="wa-section">
+          <div className="wa-section__head">
+            <h2>Featured Tournaments</h2>
+            <Link to="/tournaments" className="wa-section__link">Semua Turnamen →</Link>
+          </div>
+          {featuredTournaments.length === 0 ? (
+            <div className="wa-state-box">
+              Belum ada data turnamen tersinkronisasi. Lihat detail di halaman{' '}
+              <Link to="/tournaments">Turnamen</Link>.
+            </div>
+          ) : (
+            <div className="wa-mini-grid">
+              {featuredTournaments.map((t) => (
+                <Link key={t.id} to="/tournaments" className="wa-mini-card">
+                  <div className="wa-mini-card__top">
+                    <span className="wa-badge wa-badge--purple">{t.status.toUpperCase()}</span>
+                    <span>{t.game}</span>
+                  </div>
+                  <strong className="wa-mini-card__title">{t.name}</strong>
+                  <div className="wa-mini-card__sub">
+                    {t.prize_pool ? t.prize_pool : (t.region || 'Esports Tournament')}
+                  </div>
+                </Link>
+              ))}
+            </div>
+          )}
+        </section>
+
+        {popularTeams.length > 0 && (
+          <section className="wa-section">
+            <div className="wa-section__head">
+              <h2>Popular Teams</h2>
+              <Link to="/teams" className="wa-section__link">Direktori Tim →</Link>
+            </div>
+            <div className="wa-teams-strip">
+              {popularTeams.map((tm) => (
+                <Link key={tm.id} to="/teams" className="wa-team-pill">
+                  {tm.logo_url ? (
+                    <img src={tm.logo_url} alt={tm.name} />
+                  ) : (
+                    <span className="wa-team-pill__init">{(tm.name || 'T').slice(0, 2).toUpperCase()}</span>
                   )}
-                  {user && user.role === 'admin' && (
-                    <Link
-                      to={`/admin/edit/${a.id}`}
-                      style={{ color: '#38bdf8', fontWeight: 600, textDecoration: 'none' }}
-                    >
-                      ✏️ Edit
-                    </Link>
-                  )}
-                  <Link to={articleUrl} style={{ fontWeight: 600, textDecoration: 'none' }}>
-                    Baca →
-                  </Link>
-                </div>
-              </div>
-            </article>
-          );
-        })}
+                  <div>
+                    <strong>{tm.name}</strong>
+                    <small>{tm.game}</small>
+                  </div>
+                </Link>
+              ))}
+            </div>
+          </section>
+        )}
       </div>
-    </section>
+
+      <footer className="wa-footer">
+        <div className="wa-footer__inner">
+          <div>
+            <strong>Wiki<span style={{ color: 'var(--accent)' }}>Arena</span></strong>
+            <p>Esports Hub &amp; Ensiklopedia Komunitas</p>
+          </div>
+          <div className="wa-footer__links">
+            <Link to="/">Beranda</Link>
+            <Link to="/matches">Pertandingan</Link>
+            <Link to="/tournaments">Turnamen</Link>
+            <Link to="/teams">Tim</Link>
+          </div>
+        </div>
+      </footer>
+    </div>
   );
 }

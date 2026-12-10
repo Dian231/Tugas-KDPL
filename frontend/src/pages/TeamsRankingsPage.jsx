@@ -31,6 +31,7 @@ export default function TeamsRankingsPage({ mode = 'teams' }) {
   const [teams, setTeams] = useState([]);
   const [matches, setMatches] = useState([]);
   const [gameFilter, setGameFilter] = useState('ALL');
+  const [regionFilter, setRegionFilter] = useState('ALL');
   const [selectedTeam, setSelectedTeam] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -62,9 +63,22 @@ export default function TeamsRankingsPage({ mode = 'teams' }) {
     };
   }, [gameFilter]);
 
+  const regionOptions = useMemo(() => {
+    const set = new Set();
+    teams.forEach((t) => {
+      if (t.region) set.add(t.region);
+    });
+    return ['ALL', ...Array.from(set).sort()];
+  }, [teams]);
+
+  const filteredTeams = useMemo(() => {
+    if (regionFilter === 'ALL') return teams;
+    return teams.filter((t) => (t.region || '') === regionFilter);
+  }, [teams, regionFilter]);
+
   const hasVerifiedRankings = useMemo(
-    () => teams.some((t) => Number(t.ranking_points) > 0 || Number(t.wins) > 0 || Number(t.losses) > 0),
-    [teams]
+    () => filteredTeams.some((t) => Number(t.ranking_points) > 0 || Number(t.wins) > 0 || Number(t.losses) > 0),
+    [filteredTeams]
   );
 
   const teamStatsMap = useMemo(() => {
@@ -95,17 +109,34 @@ export default function TeamsRankingsPage({ mode = 'teams' }) {
         </div>
       </div>
 
-      <div className="pub-filters">
-        {GAME_FILTERS.map((g) => (
-          <button
-            key={g}
-            type="button"
-            className={`pub-pill ${gameFilter === g ? 'is-active' : ''}`}
-            onClick={() => setGameFilter(g)}
+      <div className="es-toolbar">
+        <div className="pub-filters" style={{ marginBottom: 0 }}>
+          {GAME_FILTERS.map((g) => (
+            <button
+              key={g}
+              type="button"
+              className={`pub-pill ${gameFilter === g ? 'is-active' : ''}`}
+              onClick={() => {
+                setGameFilter(g);
+                setRegionFilter('ALL');
+              }}
+            >
+              {g === 'ALL' ? 'Semua Game' : g}
+            </button>
+          ))}
+        </div>
+        {regionOptions.length > 1 && (
+          <select
+            className="es-select"
+            value={regionFilter}
+            onChange={(e) => setRegionFilter(e.target.value)}
+            aria-label="Filter Region"
           >
-            {g === 'ALL' ? 'Semua Game' : g}
-          </button>
-        ))}
+            {regionOptions.map((r) => (
+              <option key={r} value={r}>{r === 'ALL' ? 'Semua Region' : r}</option>
+            ))}
+          </select>
+        )}
       </div>
 
       {error && <div className="es-error">{error}</div>}
@@ -116,7 +147,7 @@ export default function TeamsRankingsPage({ mode = 'teams' }) {
         </div>
         {loading ? (
           <div className="pub-empty">Memuat data tim…</div>
-        ) : teams.length === 0 ? (
+        ) : filteredTeams.length === 0 ? (
           <div className="pub-empty">
             Belum ada data tim terdaftar di database untuk filter ini.
           </div>
@@ -140,7 +171,7 @@ export default function TeamsRankingsPage({ mode = 'teams' }) {
                 </tr>
               </thead>
               <tbody>
-                {teams.map((t, idx) => {
+                {filteredTeams.map((t, idx) => {
                   const info = teamStatsMap.get((t.name || '').toLowerCase());
                   const tournCount = info ? info.tournaments.size : 0;
                   const matchCount = info ? info.matches.length : 0;

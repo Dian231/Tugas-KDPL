@@ -2,25 +2,25 @@
 .rip-section:last-child { margin-bottom: 0; }
 .rip-section h3 {
   margin: 0 0 .6rem;
-  font: 700 1.05rem 'Chakra Petch', sans-serif;
-  color: #e0e0e6;
+  font: 700 1.02rem 'Plus Jakarta Sans', 'Chakra Petch', sans-serif;
+  color: #F5F6FA;
   padding-bottom: .5rem;
-  border-bottom: 2px solid #ff4d00;
+  border-bottom: 2px solid #C6FF4D;
 }
-.rip-empty { color: #a0a1b2; font-size: .9rem; }
+.rip-empty { color: #9CA3B8; font-size: .9rem; }
 
 .rip-item {
   display: flex;
   gap: .75rem;
   align-items: center;
-  padding: .65rem .4rem;
-  border-bottom: 1px solid #2e2f44;
+  padding: .65rem .45rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 8px;
   text-decoration: none;
-  color: #e0e0e6;
+  color: #F5F6FA;
   transition: background .15s;
 }
-.rip-item:hover { background: #2e3050; }
+.rip-item:hover { background: #22273A; }
 .rip-thumb {
   flex: none;
   width: 52px;
@@ -31,8 +31,8 @@
 .rip-thumb--ph {
   display: grid;
   place-items: center;
-  background: linear-gradient(135deg, #ff4d00, #3a2a55);
-  font: 700 .95rem 'Chakra Petch', sans-serif;
+  background: linear-gradient(135deg, #9B6BFF, #22273A);
+  font: 700 .95rem 'Plus Jakarta Sans', sans-serif;
   color: #fff;
 }
 .rip-info { min-width: 0; }
@@ -46,21 +46,21 @@
   display: inline-block;
   margin-top: .25rem;
   font-size: .75rem;
-  color: #ff4d00;
-  font-weight: 600;
+  color: #C6FF4D;
+  font-weight: 700;
 }
-.rip-info small { display: block; margin-top: .25rem; color: #a0a1b2; font-size: .78rem; }
+.rip-info small { display: block; margin-top: .25rem; color: #9CA3B8; font-size: .78rem; }
 
 .rip-actions { display: grid; gap: .5rem; }
 .rip-actions a {
-  padding: .6rem .9rem;
+  padding: .65rem .9rem;
   border-radius: 8px;
-  background: #1b1c2e;
-  border: 1px solid #2e2f44;
-  color: #e0e0e6;
+  background: #101321;
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  color: #F5F6FA;
   text-decoration: none;
-  font-weight: 500;
-  font-size: .92rem;
-  transition: background .15s, border-color .15s;
+  font-weight: 600;
+  font-size: .9rem;
+  transition: background .15s, border-color .15s, color .15s;
 }
-.rip-actions a:hover { background: #ff4d00; border-color: #ff4d00; color: #fff; }
+.rip-actions a:hover { background: #C6FF4D; border-color: #C6FF4D; color: #0B0E17; }

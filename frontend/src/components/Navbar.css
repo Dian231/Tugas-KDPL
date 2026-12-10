@@ -1,71 +1,180 @@
-/* Navbar component – dark esports style */
 .navbar {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  height: var(--nav-height);
-  padding: 0 1.5rem;
-  background: #111222; /* dark navy */
+  background: rgba(16, 19, 33, 0.92);
+  backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--border);
   color: var(--text-primary);
   position: sticky;
   top: 0;
   z-index: 1000;
 }
 
-.navbar__brand {
-  font-size: 1.3rem;
-  font-weight: 700;
+.navbar__inner {
+  max-width: 1280px;
+  margin: 0 auto;
+  min-height: var(--nav-height);
+  padding: 0 1.25rem;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
 }
 
 .navbar__logo {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
   color: var(--text-primary);
   text-decoration: none;
+  font-size: 1.2rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.navbar__logo-mark {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: linear-gradient(135deg, var(--accent) 0%, #98d91c 100%);
+  color: var(--accent-ink);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 900;
+  font-size: 0.95rem;
+}
+
+.navbar__logo-accent {
+  color: var(--accent);
 }
 
 .navbar__menu {
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  flex: 1;
   gap: 1rem;
+  margin-left: 1.5rem;
+}
+
+.navbar__links,
+.navbar__actions {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-wrap: wrap;
 }
 
 .navbar__link {
-  color: var(--text-primary);
+  color: var(--text-muted);
   text-decoration: none;
-  font-weight: 500;
+  font-weight: 600;
+  font-size: 0.88rem;
+  padding: 0.45rem 0.75rem;
+  border-radius: 8px;
+  transition: color 0.15s ease, background 0.15s ease;
 }
 
 .navbar__link:hover {
+  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.navbar__link.is-active {
   color: var(--accent);
+  background: rgba(198, 255, 77, 0.12);
+}
+
+.navbar__link--subtle {
+  font-size: 0.84rem;
+}
+
+.navbar__cta {
+  display: inline-flex;
+  align-items: center;
+  background: var(--accent);
+  color: var(--accent-ink);
+  text-decoration: none;
+  font-weight: 700;
+  font-size: 0.86rem;
+  padding: 0.48rem 0.95rem;
+  border-radius: 8px;
+  transition: filter 0.15s ease, transform 0.15s ease;
+}
+
+.navbar__cta:hover {
+  filter: brightness(1.06);
+  transform: translateY(-1px);
 }
 
 .navbar__button {
-  background: none;
-  border: 1px solid #ffffff33;
-  border-radius: 4px;
-  padding: .25rem .7rem;
+  background: var(--bg-surface-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.45rem 0.85rem;
   color: var(--text-primary);
+  font-size: 0.84rem;
+  font-weight: 600;
   cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
 }
 
 .navbar__button:hover {
-  background: #ffffff1a;
+  background: rgba(248, 113, 113, 0.14);
+  border-color: rgba(248, 113, 113, 0.45);
 }
 
-/* Mobile hamburger (placeholder – you can add actual icon later) */
 .navbar__toggle {
   display: none;
-  background: none;
-  border: none;
+  background: var(--bg-surface-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
   color: var(--text-primary);
-  font-size: 1.5rem;
+  width: 40px;
+  height: 40px;
+  font-size: 1.25rem;
   cursor: pointer;
+  align-items: center;
+  justify-content: center;
 }
 
-@media (max-width: 768px) {
-  .navbar__menu {
-    display: none; /* hide menu – you could toggle with JS */
-  }
+@media (max-width: 960px) {
   .navbar__toggle {
-    display: block;
+    display: inline-flex;
+  }
+
+  .navbar__menu {
+    display: none;
+    position: absolute;
+    top: 100%;
+    left: 0;
+    right: 0;
+    margin-left: 0;
+    background: #141829;
+    border-bottom: 1px solid var(--border);
+    padding: 1rem 1.25rem 1.25rem;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.9rem;
+    box-shadow: 0 18px 36px rgba(0, 0, 0, 0.5);
+  }
+
+  .navbar__menu.is-open {
+    display: flex;
+  }
+
+  .navbar__links,
+  .navbar__actions {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.4rem;
+  }
+
+  .navbar__link,
+  .navbar__cta,
+  .navbar__button {
+    width: 100%;
+    justify-content: center;
+    text-align: center;
+    padding: 0.65rem 0.9rem;
   }
 }

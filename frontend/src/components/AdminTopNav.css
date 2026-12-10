@@ -1,29 +1,33 @@
-/* Admin top navigation – dark esports theme */
 .admin-topnav {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  background: #0e1018; /* navy dark */
-  color: #f0f0f0;
-  padding: 0.5rem 1rem;
-  height: 56px;
+  background: #101321;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.10);
+  color: #F5F6FA;
+  padding: 0.5rem 1.25rem;
+  height: 60px;
   position: sticky;
   top: 0;
   z-index: 1100;
-  box-shadow: 0 2px 4px rgba(0,0,0,0.3);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
 }
 .admin-topnav__hamburger {
-  background: none;
-  border: none;
-  color: inherit;
-  font-size: 1.5rem;
+  background: #22273A;
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  border-radius: 8px;
+  color: #F5F6FA;
+  width: 38px;
+  height: 38px;
+  font-size: 1.2rem;
   cursor: pointer;
 }
 .admin-topnav__logo {
-  color: #ff6600; /* accent orange */
+  color: #C6FF4D;
   text-decoration: none;
-  font-weight: 700;
+  font-weight: 800;
   font-size: 1.2rem;
+  letter-spacing: -0.02em;
 }
 .admin-topnav__right {
   display: flex;
@@ -33,32 +37,35 @@
 .admin-topnav__icon {
   background: none;
   border: none;
-  color: inherit;
-  font-size: 1.2rem;
+  color: #9CA3B8;
+  font-size: 1.15rem;
   cursor: pointer;
   position: relative;
 }
 .admin-topnav__icon:hover {
-  color: #ff6600;
+  color: #C6FF4D;
 }
 .admin-topnav__profile {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
-  color: #f0f0f0;
+  gap: 0.65rem;
+  color: #F5F6FA;
 }
 .admin-topnav__name {
-  font-weight: 500;
-}
-.admin-topnav__logout {
-  background: #ff3b30;
-  border: none;
-  color: #fff;
-  padding: 0.25rem 0.6rem;
-  border-radius: 4px;
-  cursor: pointer;
+  font-weight: 600;
   font-size: 0.9rem;
 }
+.admin-topnav__logout {
+  background: #22273A;
+  border: 1px solid rgba(248, 113, 113, 0.45);
+  color: #FCA5A5;
+  padding: 0.35rem 0.75rem;
+  border-radius: 8px;
+  cursor: pointer;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
 .admin-topnav__logout:hover {
-  background: #e0322a;
+  background: rgba(248, 113, 113, 0.18);
+  color: #fff;
 }

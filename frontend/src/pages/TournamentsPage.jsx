@@ -53,6 +53,7 @@ export default function TournamentsPage() {
   const [matches, setMatches] = useState([]);
   const [syncMeta, setSyncMeta] = useState(null);
   const [gameFilter, setGameFilter] = useState('ALL');
+  const [regionFilter, setRegionFilter] = useState('ALL');
   const [statusTab, setStatusTab] = useState('all');
   const [expandedId, setExpandedId] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -102,9 +103,23 @@ export default function TournamentsPage() {
     return map;
   }, [tournaments, matches]);
 
-  const running = tournaments.filter((t) => t.status === 'running');
-  const upcoming = tournaments.filter((t) => t.status === 'upcoming');
-  const completed = tournaments.filter((t) => t.status === 'completed');
+  const regionOptions = useMemo(() => {
+    const set = new Set();
+    tournaments.forEach((t) => {
+      if (t.region) set.add(t.region);
+    });
+    return ['ALL', ...Array.from(set).sort()];
+  }, [tournaments]);
+
+  const filteredTournaments = useMemo(() => {
+    if (regionFilter === 'ALL') return tournaments;
+    return tournaments.filter((t) => (t.region || '') === regionFilter);
+  }, [tournaments, regionFilter]);
+
+  const running = filteredTournaments.filter((t) => t.status === 'running');
+  const upcoming = filteredTournaments.filter((t) => t.status === 'upcoming');
+  const completed = filteredTournaments.filter((t) => t.status === 'completed');
+  const featuredTournament = running[0] || upcoming[0] || filteredTournaments[0] || null;
 
   const lastUpdated = syncMeta?.last_synced_at ? formatDate(syncMeta.last_synced_at) : null;
 
@@ -191,18 +206,57 @@ export default function TournamentsPage() {
         ))}
       </div>
 
-      <div className="pub-filters">
-        {GAME_FILTERS.map((g) => (
-          <button
-            key={g}
-            type="button"
-            className={`pub-pill ${gameFilter === g ? 'is-active' : ''}`}
-            onClick={() => setGameFilter(g)}
+      <div className="es-toolbar">
+        <div className="pub-filters" style={{ marginBottom: 0 }}>
+          {GAME_FILTERS.map((g) => (
+            <button
+              key={g}
+              type="button"
+              className={`pub-pill ${gameFilter === g ? 'is-active' : ''}`}
+              onClick={() => {
+                setGameFilter(g);
+                setRegionFilter('ALL');
+              }}
+            >
+              {g === 'ALL' ? 'Semua Game' : g}
+            </button>
+          ))}
+        </div>
+        {regionOptions.length > 1 && (
+          <select
+            className="es-select"
+            value={regionFilter}
+            onChange={(e) => setRegionFilter(e.target.value)}
+            aria-label="Filter Region Turnamen"
           >
-            {g === 'ALL' ? 'Semua Game' : g}
-          </button>
-        ))}
+            {regionOptions.map((r) => (
+              <option key={r} value={r}>{r === 'ALL' ? 'Semua Region' : r}</option>
+            ))}
+          </select>
+        )}
       </div>
+
+      {!loading && featuredTournament && (
+        <section className="es-tourn-banner">
+          <div className="es-tourn-logo-wrap">
+            <TournamentLogo name={featuredTournament.name} game={featuredTournament.game} logoUrl={featuredTournament.logo_url} />
+            <div>
+              <span className="wa-badge wa-badge--lime" style={{ marginBottom: '6px' }}>FEATURED TOURNAMENT</span>
+              <h2 className="es-tourn-title" style={{ fontSize: '1.15rem' }}>{featuredTournament.name}</h2>
+              <div className="es-match-card__meta">
+                <span className="es-game-tag">{featuredTournament.game}</span>
+                {featuredTournament.region && <span className="es-bo-tag">{featuredTournament.region}</span>}
+                <span className="es-sync-meta">
+                  {formatDate(featuredTournament.begin_at)} — {formatDate(featuredTournament.end_at)}
+                </span>
+              </div>
+            </div>
+          </div>
+          {featuredTournament.prize_pool && (
+            <div className="es-prize-tag" style={{ fontSize: '1rem' }}>{featuredTournament.prize_pool}</div>
+          )}
+        </section>
+      )}
 
       {error && <div className="es-error">{error}</div>}
 
@@ -210,7 +264,7 @@ export default function TournamentsPage() {
         <div className="pub-panel">
           <div className="pub-empty">Memuat data turnamen…</div>
         </div>
-      ) : tournaments.length === 0 ? (
+      ) : filteredTournaments.length === 0 ? (
         <div className="pub-panel">
           <div className="pub-empty">Belum ada data turnamen untuk filter ini.</div>
         </div>
