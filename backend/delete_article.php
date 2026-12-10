@@ -1,8 +1,8 @@
 <?php
 
 require_once __DIR__ . '/helpers.php';
-$current = current_user();
-if (!$current) respond(401, ['error' => 'Belum login.']);
+require_post_method();
+$current = require_auth();
 verify_csrf();
 
 $input = json_input();
@@ -19,7 +19,7 @@ $isAdmin = ($current['role'] ?? '') === 'admin';
 $isOwnDraft = ((int)$row['user_id'] === (int)$current['id']) && (($row['status'] ?? '') === 'draft');
 if (!$isAdmin && !$isOwnDraft) {
     log_security_event(
-        'idor_attempt',
+        'forbidden_access',
         'high',
         (int)$current['id'],
         $current['email'] ?? null,
@@ -30,7 +30,7 @@ if (!$isAdmin && !$isOwnDraft) {
     );
     create_security_alert(
         $db,
-        'idor_attempt',
+        'forbidden_access',
         'Percobaan Penghapusan Artikel Tanpa Izin',
         "User {$current['email']} mencoba menghapus artikel #$article_id tanpa hak akses.",
         'high',

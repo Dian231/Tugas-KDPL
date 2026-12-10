@@ -1,6 +1,7 @@
 <?php
 
 require_once __DIR__ . '/helpers.php';
+require_post_method();
 $admin = require_role('admin');
 verify_csrf();
 
@@ -19,31 +20,41 @@ if (!$update) respond(404, ['error' => 'Artikel tidak ditemukan atau sudah tidak
 $articleContent = sanitize_html(!empty($update['content']) ? $update['content'] : $update['summary']);
 $now = date('Y-m-d H:i:s');
 
-if (!empty($update['article_id'])) {
-    $existStmt = $db->prepare('SELECT title, game, summary, content FROM articles WHERE id = ? LIMIT 1');
-    $existStmt->execute([$update['article_id']]);
-    $existArt = $existStmt->fetch();
-    $hasRevisionChanges = !$existArt || (
-        trim((string)$update['title']) !== (string)$existArt['title'] ||
-        trim((string)$update['game']) !== (string)$existArt['game'] ||
-        trim((string)$update['summary']) !== (string)$existArt['summary'] ||
-        $articleContent !== (string)($existArt['content'] ?? '')
-    );
-    $revInc = $hasRevisionChanges ? 1 : 0;
+$db->beginTransaction();
+try {
+    if (!empty($update['article_id'])) {
+        $existStmt = $db->prepare('SELECT title, game, summary, content FROM articles WHERE id = ? LIMIT 1');
+        $existStmt->execute([$update['article_id']]);
+        $existArt = $existStmt->fetch();
+        $hasRevisionChanges = !$existArt || (
+            trim((string)$update['title']) !== (string)$existArt['title'] ||
+            trim((string)$update['game']) !== (string)$existArt['game'] ||
+            trim((string)$update['summary']) !== (string)$existArt['summary'] ||
+            $articleContent !== (string)($existArt['content'] ?? '')
+        );
+        $revInc = $hasRevisionChanges ? 1 : 0;
 
-    $updStmt = $db->prepare('UPDATE articles SET title = ?, game = ?, summary = ?, content = ?, user_id = ?, status = "published", published_at = COALESCE(published_at, ?), edit_count = edit_count + ? WHERE id = ?');
-    $updStmt->execute([$update['title'], $update['game'], $update['summary'], $articleContent, $update['user_id'], $now, $revInc, $update['article_id']]);
-    $publishedId = (int)$update['article_id'];
-} else {
-    $slug = unique_article_slug($db, $update['title']);
-    $insStmt = $db->prepare('INSERT INTO articles (title, slug, game, summary, content, user_id, status, published_at) VALUES (?, ?, ?, ?, ?, ?, "published", ?)');
-    $insStmt->execute([$update['title'], $slug, $update['game'], $update['summary'], $articleContent, $update['user_id'], $now]);
-    $publishedId = (int)$db->lastInsertId();
-    $db->prepare('UPDATE article_updates SET article_id = ? WHERE id = ?')->execute([$publishedId, $update_id]);
+        // Pertahankan pemilik asli artikel (jangan menimpa articles.user_id dengan pengaju revisi)
+        $updStmt = $db->prepare('UPDATE articles SET title = ?, game = ?, summary = ?, content = ?, status = "published", published_at = COALESCE(published_at, ?), edit_count = edit_count + ? WHERE id = ?');
+        $updStmt->execute([$update['title'], $update['game'], $update['summary'], $articleContent, $now, $revInc, $update['article_id']]);
+        $publishedId = (int)$update['article_id'];
+    } else {
+        $slug = unique_article_slug($db, $update['title']);
+        $insStmt = $db->prepare('INSERT INTO articles (title, slug, game, summary, content, user_id, status, published_at) VALUES (?, ?, ?, ?, ?, ?, "published", ?)');
+        $insStmt->execute([$update['title'], $slug, $update['game'], $update['summary'], $articleContent, $update['user_id'], $now]);
+        $publishedId = (int)$db->lastInsertId();
+        $db->prepare('UPDATE article_updates SET article_id = ? WHERE id = ?')->execute([$publishedId, $update_id]);
+    }
+
+    $statStmt = $db->prepare('UPDATE article_updates SET status = "approved", reviewed_at = NOW() WHERE id = ?');
+    $statStmt->execute([$update_id]);
+    $db->commit();
+} catch (Throwable $e) {
+    if ($db->inTransaction()) {
+        $db->rollBack();
+    }
+    throw $e;
 }
-
-$statStmt = $db->prepare('UPDATE article_updates SET status = "approved", reviewed_at = NOW() WHERE id = ?');
-$statStmt->execute([$update_id]);
 
 log_activity(
     $admin['id'],

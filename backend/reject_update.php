@@ -1,6 +1,7 @@
 <?php
 
 require_once __DIR__ . '/helpers.php';
+require_post_method();
 $admin = require_role('admin');
 verify_csrf();
 

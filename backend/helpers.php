@@ -1,28 +1,57 @@
 <?php
 require_once __DIR__ . '/config.php';
 
+header_remove('X-Powered-By');
 header('Content-Type: application/json; charset=utf-8');
-header('Access-Control-Allow-Origin: ' . FRONTEND_ORIGIN);
-header('Access-Control-Allow-Credentials: true');
-header('Access-Control-Allow-Headers: Content-Type, X-CSRF-Token');
-header('Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS');
 header('X-Content-Type-Options: nosniff');
 header('X-Frame-Options: DENY');
 header('Referrer-Policy: strict-origin-when-cross-origin');
 header("Content-Security-Policy: default-src 'none'; frame-ancestors 'none'");
+header('Permissions-Policy: geolocation=(), microphone=(), camera=()');
+header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+header('Pragma: no-cache');
+header('Vary: Origin');
+
+$allowedCorsOrigins = [
+    'https://wikiarena-ten.vercel.app',
+    'http://localhost:5173',
+];
+if (defined('FRONTEND_ORIGIN') && FRONTEND_ORIGIN !== '' && FRONTEND_ORIGIN !== '*' && !in_array(FRONTEND_ORIGIN, $allowedCorsOrigins, true)) {
+    $allowedCorsOrigins[] = FRONTEND_ORIGIN;
+}
+$reqOrigin = $_SERVER['HTTP_ORIGIN'] ?? '';
+if ($reqOrigin !== '' && in_array($reqOrigin, $allowedCorsOrigins, true)) {
+    header('Access-Control-Allow-Origin: ' . $reqOrigin);
+    header('Access-Control-Allow-Credentials: true');
+    header('Access-Control-Allow-Headers: Content-Type, X-CSRF-Token');
+    header('Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS');
+}
 
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'OPTIONS') { http_response_code(204); exit; }
 
 if (PHP_SAPI !== 'cli') {
+    set_exception_handler(static function (Throwable $e): void {
+        error_log('Unhandled exception: ' . $e->getMessage());
+        if (!headers_sent()) {
+            http_response_code(500);
+            header('Content-Type: application/json; charset=utf-8');
+        }
+        echo json_encode(['error' => 'Terjadi kesalahan internal server.']);
+        exit;
+    });
+
     $isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
         || (isset($_SERVER['SERVER_PORT']) && (int)$_SERVER['SERVER_PORT'] === 443)
         || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https');
+    if ($isHttps) {
+        header('Strict-Transport-Security: max-age=31536000; includeSubDomains');
+    }
     session_set_cookie_params([
         'lifetime' => 0,
         'path' => '/',
         'httponly' => true,
         'secure' => $isHttps,
-        'samesite' => $isHttps ? 'None' : 'Lax',
+        'samesite' => 'Strict',
     ]);
     session_start();
 
@@ -67,8 +96,46 @@ function db(): PDO {
     return $pdo;
 }
 
-function json_input(): array {
-    return json_decode(file_get_contents('php://input'), true) ?? [];
+function json_input(int $maxBytes = 1048576): array {
+    $contentLength = isset($_SERVER['CONTENT_LENGTH']) ? (int)$_SERVER['CONTENT_LENGTH'] : 0;
+    if ($contentLength > $maxBytes) {
+        respond(413, ['error' => 'Ukuran request body melebihi batas maksimal 1 MB.']);
+    }
+    $raw = file_get_contents('php://input', false, null, 0, $maxBytes + 1);
+    if ($raw === false) {
+        return [];
+    }
+    if (strlen($raw) > $maxBytes) {
+        respond(413, ['error' => 'Ukuran request body melebihi batas maksimal 1 MB.']);
+    }
+    $decoded = json_decode($raw, true);
+    return is_array($decoded) ? $decoded : [];
+}
+
+function require_post_method(): void {
+    if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
+        respond(405, ['error' => 'Method tidak diizinkan.']);
+    }
+}
+
+function require_string_field(array $input, string $key, string $label, int $maxLength = 0, bool $required = false): string {
+    if (!array_key_exists($key, $input) || $input[$key] === null) {
+        if ($required) {
+            respond(422, ['error' => "$label wajib diisi."]);
+        }
+        return '';
+    }
+    if (!is_string($input[$key])) {
+        respond(422, ['error' => "$label harus berupa teks."]);
+    }
+    $clean = sanitize_text_input($input[$key], 0);
+    if ($required && $clean === '') {
+        respond(422, ['error' => "$label wajib diisi."]);
+    }
+    if ($maxLength > 0 && mb_strlen($clean, 'UTF-8') > $maxLength) {
+        respond(422, ['error' => "$label maksimal $maxLength karakter."]);
+    }
+    return $clean;
 }
 
 function respond(int $code, array $data): void {
@@ -126,7 +193,7 @@ function verify_csrf(): void {
         $u = current_user();
         $endpoint = $_SERVER['REQUEST_URI'] ?? 'unknown';
         log_security_event(
-            'csrf_validation_failed',
+            'csrf_failure',
             'high',
             $u ? (int)$u['id'] : null,
             $u['email'] ?? null,
@@ -779,45 +846,80 @@ function is_ip_blocked(PDO $db, string $ip): ?array {
     }
 }
 
+function check_login_lockout(PDO $db, string $ip, string $email): ?string {
+    try {
+        ensure_security_schema($db);
+        ensure_analytics_schema($db);
+
+        $blocked = is_ip_blocked($db, $ip);
+        if ($blocked) {
+            return 'Terlalu banyak percobaan login gagal. Akses diblokir sementara hingga ' . $blocked['blocked_until'] . '.';
+        }
+
+        $emailStmt = $db->prepare(
+            "SELECT COUNT(*) FROM login_logs
+             WHERE status = 'failed' AND LOWER(email) = LOWER(?) AND created_at >= NOW() - INTERVAL 15 MINUTE"
+        );
+        $emailStmt->execute([$email]);
+        $emailFails = (int)$emailStmt->fetchColumn();
+        if ($emailFails >= 5) {
+            return 'Terlalu banyak percobaan login gagal untuk akun ini. Silakan coba lagi setelah 15 menit.';
+        }
+
+        $ipStmt = $db->prepare(
+            "SELECT COUNT(*) FROM login_logs
+             WHERE status = 'failed' AND ip_address = ? AND created_at >= NOW() - INTERVAL 15 MINUTE"
+        );
+        $ipStmt->execute([$ip]);
+        $ipFails = (int)$ipStmt->fetchColumn();
+        if ($ipFails >= 20) {
+            return 'Terlalu banyak percobaan login gagal dari IP ini. Silakan coba lagi nanti.';
+        }
+    } catch (Exception $e) {
+        return null;
+    }
+    return null;
+}
+
 /**
  * Evaluate failed login thresholds and trigger alerts / temporary IP block when thresholds are exceeded.
- * Rules: 3 fails/5m => Medium, 5 fails/5m => High, 10 fails/10m => Critical + 15-min temporary IP block.
+ * Rules: 5 fails/15m per email OR 20 fails/15m per IP => login_lockout (CRITICAL).
  */
 function evaluate_login_threats(PDO $db, string $ip, string $email, ?int $userId = null): void {
     try {
         ensure_security_schema($db);
         ensure_analytics_schema($db);
 
-        $stmt5 = $db->prepare(
+        $emailStmt = $db->prepare(
             "SELECT COUNT(*) FROM login_logs
-             WHERE status = 'failed' AND ip_address = ? AND created_at >= NOW() - INTERVAL 5 MINUTE"
+             WHERE status = 'failed' AND LOWER(email) = LOWER(?) AND created_at >= NOW() - INTERVAL 15 MINUTE"
         );
-        $stmt5->execute([$ip]);
-        $fails5m = (int)$stmt5->fetchColumn();
+        $emailStmt->execute([$email]);
+        $emailFails15m = (int)$emailStmt->fetchColumn();
 
-        $stmt10 = $db->prepare(
+        $ipStmt = $db->prepare(
             "SELECT COUNT(*) FROM login_logs
-             WHERE status = 'failed' AND ip_address = ? AND created_at >= NOW() - INTERVAL 10 MINUTE"
+             WHERE status = 'failed' AND ip_address = ? AND created_at >= NOW() - INTERVAL 15 MINUTE"
         );
-        $stmt10->execute([$ip]);
-        $fails10m = (int)$stmt10->fetchColumn();
+        $ipStmt->execute([$ip]);
+        $ipFails15m = (int)$ipStmt->fetchColumn();
 
-        if ($fails10m >= 10) {
+        if ($ipFails15m >= 20) {
             log_security_event(
-                'brute_force_indicator',
+                'login_lockout',
                 'critical',
                 $userId,
                 $email,
-                "Indikator Brute Force: $fails10m percobaan login gagal dalam 10 menit dari IP $ip. IP diblokir sementara 15 menit.",
+                "Lockout IP: $ipFails15m percobaan login gagal dalam 15 menit dari IP $ip.",
                 '/api/auth/login.php',
                 'Blocked',
                 $email
             );
             create_security_alert(
                 $db,
-                'brute_force_indicator',
-                'Indikator Serangan Brute Force Terdeteksi',
-                "IP $ip melakukan $fails10m percobaan login gagal dalam 10 menit terakhir (target: $email). Pemblokiran sementara 15 menit diaktifkan.",
+                'login_lockout',
+                'Brute Force IP Lockout Aktif',
+                "IP $ip mencapai $ipFails15m percobaan login gagal dalam 15 menit. Akses diblokir sementara.",
                 'critical',
                 $ip,
                 $userId,
@@ -825,48 +927,38 @@ function evaluate_login_threats(PDO $db, string $ip, string $email, ?int $userId
             );
             if (!is_ip_blocked($db, $ip)) {
                 $blk = $db->prepare('INSERT INTO blocked_ips (ip_address, reason, failed_attempts, blocked_until) VALUES (?, ?, ?, DATE_ADD(NOW(), INTERVAL 15 MINUTE))');
-                $blk->execute([$ip, "Brute force threshold ($fails10m percobaan gagal dalam 10 menit)", $fails10m]);
+                $blk->execute([$ip, "Brute force threshold ($ipFails15m percobaan gagal dalam 15 menit)", $ipFails15m]);
             }
-        } elseif ($fails5m >= 5) {
+        } elseif ($emailFails15m >= 5) {
             log_security_event(
-                'repeated_failed_login',
-                'high',
+                'login_lockout',
+                'critical',
                 $userId,
                 $email,
-                "Repeated Failed Login: $fails5m percobaan login gagal dalam 5 menit dari IP $ip (target: $email).",
+                "Lockout Akun: $emailFails15m percobaan login gagal dalam 15 menit untuk email $email dari IP $ip.",
                 '/api/auth/login.php',
-                'Suspicious',
+                'Blocked',
                 $email
             );
             create_security_alert(
                 $db,
-                'repeated_failed_login',
-                'Percobaan Login Gagal Berulang (High)',
-                "IP $ip mencatat $fails5m kali login gagal dalam 5 menit terakhir pada akun $email.",
-                'high',
+                'login_lockout',
+                'Lockout Percobaan Login Gagal pada Akun',
+                "Akun $email mencapai $emailFails15m percobaan login gagal dalam 15 menit dari IP $ip.",
+                'critical',
                 $ip,
                 $userId,
                 $email
             );
-        } elseif ($fails5m >= 3) {
+        } elseif ($ipFails15m >= 3 || $emailFails15m >= 3) {
             log_security_event(
                 'failed_login_threshold',
                 'medium',
                 $userId,
                 $email,
-                "Failed Login berulang: $fails5m percobaan gagal dalam 5 menit dari IP $ip (target: $email).",
+                "Failed Login berulang: email=$emailFails15m, ip=$ipFails15m dalam 15 menit (IP $ip).",
                 '/api/auth/login.php',
                 'Suspicious',
-                $email
-            );
-            create_security_alert(
-                $db,
-                'failed_login_threshold',
-                'Peringatan Login Gagal Berulang (Medium)',
-                "IP $ip mencatat $fails5m kali login gagal dalam 5 menit terakhir pada akun $email.",
-                'medium',
-                $ip,
-                $userId,
                 $email
             );
         }

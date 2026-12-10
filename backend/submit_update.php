@@ -1,16 +1,20 @@
 <?php
 
 require_once __DIR__ . '/helpers.php';
+require_post_method();
 $current = require_auth();
 verify_csrf();
 
 $input = json_input();
 $article_id = isset($input['article_id']) ? (int)$input['article_id'] : 0;
-$title = sanitize_text_input((string)($input['title'] ?? ''), 200);
-$game = sanitize_text_input((string)($input['game'] ?? ''), 80);
-$summary = sanitize_text_input((string)($input['summary'] ?? ''), 1000);
+$title = require_string_field($input, 'title', 'Judul artikel', 200, true);
+$game = require_string_field($input, 'game', 'Game/Kategori', 80, true);
+$summary = require_string_field($input, 'summary', 'Ringkasan artikel', 2000, false);
+if (isset($input['content']) && !is_string($input['content'])) {
+    respond(422, ['error' => 'Isi artikel harus berupa teks.']);
+}
 $rawContent = (string)($input['content'] ?? '');
-$statusRequested = trim((string)($input['status'] ?? 'pending'));
+$statusRequested = is_string($input['status'] ?? 'pending') ? trim((string)($input['status'] ?? 'pending')) : 'pending';
 
 if ($statusRequested === 'published' && ($current['role'] ?? '') !== 'admin') {
     log_security_event(

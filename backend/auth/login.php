@@ -1,12 +1,18 @@
 <?php
 require_once __DIR__ . '/../helpers.php';
 
-if ($_SERVER['REQUEST_METHOD'] !== 'POST') respond(405, ['error' => 'Method tidak diizinkan.']);
+require_post_method();
 
 $in       = json_input();
-$email    = trim($in['email'] ?? '');
+$rawEmail = $in['email'] ?? '';
 $password = $in['password'] ?? '';
 $portal   = $in['portal'] ?? '';
+
+if (!is_string($rawEmail) || !is_string($password) || !is_string($portal)) {
+    respond(422, ['error' => 'Format input login tidak valid.']);
+}
+
+$email = strtolower(trim($rawEmail));
 
 if (!in_array($portal, ['admin', 'visitor'], true)) respond(422, ['error' => 'Portal tidak valid.']);
 if ($email === '' || $password === '') respond(422, ['error' => 'Email dan password wajib diisi.']);
@@ -16,33 +22,35 @@ ensure_analytics_schema($db);
 ensure_security_schema($db);
 $ip = $_SERVER['REMOTE_ADDR'] ?? '127.0.0.1';
 
-$blocked = is_ip_blocked($db, $ip);
-if ($blocked) {
+$lockoutMsg = check_login_lockout($db, $ip, $email);
+if ($lockoutMsg !== null) {
     log_security_event(
-        'blocked_login_attempt',
+        'login_lockout',
         'critical',
         null,
         $email,
-        "Percobaan login dari IP terblokir ($ip) pada portal $portal ditolak.",
+        "Percobaan login ditolak karena masa lockout aktif (IP: $ip, portal: $portal).",
         '/api/auth/login.php',
         'Blocked',
         $email
     );
-    respond(429, ['error' => 'Terlalu banyak percobaan login gagal. Akses diblokir sementara hingga ' . $blocked['blocked_until'] . '.']);
+    respond(429, ['error' => $lockoutMsg]);
 }
 
-$stmt = $db->prepare('SELECT id, name, email, password_hash, role FROM users WHERE email = ?');
+$stmt = $db->prepare('SELECT id, name, email, password_hash, role FROM users WHERE LOWER(email) = ? LIMIT 1');
 $stmt->execute([$email]);
 $user = $stmt->fetch();
 
 if (!$user) {
-    log_login_attempt($db, null, $email, $portal, 'failed', $ip, 'Akun tidak terdaftar');
+    // Dummy verify untuk menjaga waktu respons tetap seragam (mencegah user enumeration via timing)
+    password_verify($password, '$2y$10$usesomesillystringfore7hnbRJHxXVLeakoG8K30oukPsA.ztMG');
+    log_login_attempt($db, null, $email, $portal, 'failed', $ip, 'Email atau password salah');
     log_security_event(
-        'login_unregistered_account',
+        'login_failed',
         'low',
         null,
         $email,
-        "Percobaan login menggunakan akun yang tidak terdaftar ($email) pada portal $portal.",
+        "Percobaan login gagal untuk email $email pada portal $portal.",
         '/api/auth/login.php',
         'Failed',
         $email
@@ -52,13 +60,13 @@ if (!$user) {
 }
 
 if (!password_verify($password, $user['password_hash'])) {
-    log_login_attempt($db, (int)$user['id'], $email, $portal, 'failed', $ip, 'Password salah');
+    log_login_attempt($db, (int)$user['id'], $email, $portal, 'failed', $ip, 'Email atau password salah');
     log_security_event(
-        'failed_login',
+        'login_failed',
         'low',
         (int)$user['id'],
         $email,
-        "Percobaan login gagal (password salah) untuk akun {$user['email']} pada portal $portal.",
+        "Percobaan login gagal untuk akun {$user['email']} pada portal $portal.",
         '/api/auth/login.php',
         'Failed',
         $user['name']
@@ -68,9 +76,9 @@ if (!password_verify($password, $user['password_hash'])) {
 }
 
 if ($user['role'] !== $portal) {
-    log_login_attempt($db, (int)$user['id'], $email, $user['role'], 'failed', $ip, 'Role akun tidak sesuai portal login (' . $portal . ')');
+    log_login_attempt($db, (int)$user['id'], $email, $user['role'], 'failed', $ip, 'Portal mismatch (' . $portal . ')');
     log_security_event(
-        'privilege_escalation_attempt',
+        'portal_mismatch',
         'critical',
         (int)$user['id'],
         $email,
@@ -82,7 +90,7 @@ if ($user['role'] !== $portal) {
     if ($portal === 'admin') {
         create_security_alert(
             $db,
-            'privilege_escalation_attempt',
+            'portal_mismatch',
             'Percobaan Login Admin oleh Akun Non-Admin',
             "Akun {$user['email']} (role: {$user['role']}) mencoba masuk melalui portal login Admin dari IP $ip.",
             'critical',
@@ -91,9 +99,7 @@ if ($user['role'] !== $portal) {
             $user['name']
         );
     }
-    respond(403, ['error' => $portal === 'admin'
-        ? 'Akun ini bukan admin. Akses ditolak.'
-        : 'Akun admin tidak bisa masuk lewat login pengunjung.']);
+    respond(401, ['error' => 'Email atau password salah.']);
 }
 
 session_regenerate_id(true);

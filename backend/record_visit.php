@@ -1,6 +1,7 @@
 <?php
 
 require_once __DIR__ . '/helpers.php';
+require_post_method();
 
 $in = json_input();
 $pageUrl = trim($in['page_url'] ?? $_SERVER['REQUEST_URI'] ?? '/');

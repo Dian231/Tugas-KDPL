@@ -1,26 +1,32 @@
 <?php
 
 require_once __DIR__ . '/helpers.php';
+require_post_method();
 $admin = require_role('admin');
 verify_csrf();
 
 $input = json_input();
-$title = sanitize_text_input((string)($input['title'] ?? ''), 200);
-$rawSlug = sanitize_text_input((string)($input['slug'] ?? ''), 220);
+$title = require_string_field($input, 'title', 'Judul artikel', 200, true);
+$rawSlug = require_string_field($input, 'slug', 'Slug', 220, false);
 $categoryId = isset($input['category_id']) && $input['category_id'] !== '' ? (int)$input['category_id'] : null;
-$game = sanitize_text_input((string)($input['game'] ?? ''), 80);
-$authorName = sanitize_text_input((string)($input['author_name'] ?? $admin['name'] ?? 'Admin'), 120);
-$thumbnail = trim((string)($input['thumbnail'] ?? ''));
-$summary = sanitize_text_input((string)($input['summary'] ?? ($input['excerpt'] ?? '')), 1000);
+$game = require_string_field($input, 'game', 'Game/Kategori', 80, false);
+$authorName = require_string_field($input, 'author_name', 'Nama penulis', 120, false);
+if ($authorName === '') {
+    $authorName = (string)($admin['name'] ?? 'Admin');
+}
+$thumbnail = (isset($input['thumbnail']) && is_string($input['thumbnail'])) ? trim($input['thumbnail']) : '';
+$summary = require_string_field($input, 'summary', 'Ringkasan artikel', 2000, false);
+if ($summary === '' && isset($input['excerpt'])) {
+    $summary = require_string_field($input, 'excerpt', 'Ringkasan artikel', 2000, false);
+}
+if (isset($input['content']) && !is_string($input['content'])) {
+    respond(422, ['error' => 'Isi artikel harus berupa teks.']);
+}
 $rawContent = (string)($input['content'] ?? '');
-$status = trim((string)($input['status'] ?? 'published'));
+$status = is_string($input['status'] ?? 'published') ? trim((string)($input['status'] ?? 'published')) : 'published';
 
 if (!in_array($status, ['draft', 'pending', 'published'], true)) {
     $status = 'draft';
-}
-
-if ($title === '') {
-    respond(400, ['error' => 'Judul artikel wajib diisi.']);
 }
 
 $content = sanitize_html($rawContent);

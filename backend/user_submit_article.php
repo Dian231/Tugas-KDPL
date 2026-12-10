@@ -1,11 +1,12 @@
 <?php
 
 require_once __DIR__ . '/helpers.php';
+require_post_method();
 $user = require_auth();
 verify_csrf();
 
 $input = json_input();
-$requestedStatus = trim($input['status'] ?? 'pending');
+$requestedStatus = is_string($input['status'] ?? 'pending') ? trim((string)($input['status'] ?? 'pending')) : 'pending';
 
 if ($requestedStatus === 'published' && $user['role'] !== 'admin') {
     log_security_event(
@@ -36,16 +37,15 @@ if (!in_array($requestedStatus, ['draft', 'pending'], true)) {
 }
 
 $draftId = isset($input['draft_id']) ? (int)$input['draft_id'] : 0;
-$title = sanitize_text_input((string)($input['title'] ?? ''), 200);
+$title = require_string_field($input, 'title', 'Judul artikel', 200, true);
 $categoryId = isset($input['category_id']) && $input['category_id'] !== '' ? (int)$input['category_id'] : null;
-$game = sanitize_text_input((string)($input['game'] ?? ''), 80);
-$thumbnail = trim((string)($input['thumbnail'] ?? ''));
-$summary = sanitize_text_input((string)($input['summary'] ?? ''), 1000);
-$rawContent = (string)($input['content'] ?? '');
-
-if ($title === '') {
-    respond(400, ['error' => 'Judul artikel wajib diisi.']);
+$game = require_string_field($input, 'game', 'Game/Kategori', 80, false);
+$thumbnail = (isset($input['thumbnail']) && is_string($input['thumbnail'])) ? trim($input['thumbnail']) : '';
+$summary = require_string_field($input, 'summary', 'Ringkasan artikel', 2000, false);
+if (isset($input['content']) && !is_string($input['content'])) {
+    respond(422, ['error' => 'Isi artikel harus berupa teks.']);
 }
+$rawContent = (string)($input['content'] ?? '');
 
 $content = sanitize_html($rawContent);
 audit_prompt_injection_pattern($title . "\n" . $summary . "\n" . $content, 'user_submit_article');
