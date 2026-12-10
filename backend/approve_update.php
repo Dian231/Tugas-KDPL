@@ -34,7 +34,6 @@ try {
         );
         $revInc = $hasRevisionChanges ? 1 : 0;
 
-        // Pertahankan pemilik asli artikel (jangan menimpa articles.user_id dengan pengaju revisi)
         $updStmt = $db->prepare('UPDATE articles SET title = ?, game = ?, summary = ?, content = ?, status = "published", published_at = COALESCE(published_at, ?), edit_count = edit_count + ? WHERE id = ?');
         $updStmt->execute([$update['title'], $update['game'], $update['summary'], $articleContent, $now, $revInc, $update['article_id']]);
         $publishedId = (int)$update['article_id'];

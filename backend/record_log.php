@@ -13,7 +13,6 @@ if ($title === '') {
 $details = require_string_field($input, 'details', 'Detail aktivitas', 1000, false);
 $action = require_string_field($input, 'action', 'Aksi', 255, false);
 
-// Kunci jenis aktivitas klien agar user tidak dapat memalsukan log administratif
 $lockedType = 'Aktivitas Klien';
 $lockedStatus = 'Berhasil';
 if ($action === '') {

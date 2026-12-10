@@ -28,7 +28,6 @@ $finfo = new finfo(FILEINFO_MIME_TYPE);
 $mime = (string)$finfo->file($tmpPath);
 $allowedMimes = allowed_image_mimes();
 
-// Periksa magic bytes / signature file sebenarnya + deteksi polyglot/script berbahaya
 $head = file_get_contents($tmpPath, false, null, 0, 16) ?: '';
 $magicOk = false;
 if ($mime === 'image/png' && str_starts_with($head, "\x89PNG\r\n\x1a\n")) {
@@ -59,7 +58,6 @@ if (!isset($allowedMimes[$mime]) || !in_array($origExt, $allowedExts, true) || !
     respond(422, ['error' => 'File tidak valid atau berbahaya. Hanya gambar JPG, JPEG, PNG, WEBP, atau GIF yang diperbolehkan.']);
 }
 
-// Gunakan Cloudinary jika sudah dikonfigurasi di environment (direkomendasikan untuk production)
 if (cloudinary_config() !== null) {
     try {
         $cloudinaryUrl = upload_image_to_cloudinary($tmpPath, $mime);
@@ -73,7 +71,6 @@ if (cloudinary_config() !== null) {
     }
 }
 
-// Fallback penyimpanan lokal untuk pengembangan (XAMPP)
 $uploadDir = __DIR__ . '/uploads/thumbnails';
 if (!is_dir($uploadDir) && !@mkdir($uploadDir, 0755, true)) {
     respond(500, ['error' => 'Penyimpanan gambar permanen (Cloudinary) belum dikonfigurasi di server.']);

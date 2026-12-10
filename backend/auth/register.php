@@ -32,7 +32,6 @@ if ($check->fetch()) {
     respond(409, ['error' => 'Email sudah terdaftar.']);
 }
 
-// Role selalu ditetapkan server sebagai 'visitor' (abaikan field role dari klien)
 $stmt = $db->prepare('INSERT INTO users (name, email, password_hash, role) VALUES (?, ?, ?, "visitor")');
 $stmt->execute([$name, $email, password_hash($password, PASSWORD_DEFAULT)]);
 $newUserId = (int)$db->lastInsertId();

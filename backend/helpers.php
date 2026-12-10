@@ -1277,7 +1277,6 @@ function validate_and_resolve_thumbnail(string $thumbnail): string {
         respond(400, ['error' => 'URL thumbnail harus menggunakan protokol http:// atau https://']);
     }
 
-    // Jika URL sudah berasal dari Cloudinary resmi, tidak perlu diunggah ulang
     $host = strtolower((string)($parts['host'] ?? ''));
     if ($host === 'res.cloudinary.com') {
         return $clean;

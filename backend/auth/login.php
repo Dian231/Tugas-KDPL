@@ -42,7 +42,6 @@ $stmt->execute([$email]);
 $user = $stmt->fetch();
 
 if (!$user) {
-    // Dummy verify untuk menjaga waktu respons tetap seragam (mencegah user enumeration via timing)
     password_verify($password, '$2y$10$usesomesillystringfore7hnbRJHxXVLeakoG8K30oukPsA.ztMG');
     log_login_attempt($db, null, $email, $portal, 'failed', $ip, 'Email atau password salah');
     log_security_event(

@@ -20,7 +20,6 @@ if ($isHttps) {
     header('Strict-Transport-Security: max-age=31536000; includeSubDomains');
 }
 
-// Secure CORS allowlist (no wildcard '*')
 $allowedOrigins = [
     'https://wikiarena-ten.vercel.app',
     'http://localhost:5173',
