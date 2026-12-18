@@ -37,7 +37,15 @@ export default function Login({ portal }) {
 
   return (
     <section className={`wrap narrow ${isAdmin ? 'admin' : ''}`}>
-      <h1>{isAdmin ? 'Masuk sebagai admin' : 'Masuk ke EsportWiki'}</h1>
+      <div style={{ textAlign: 'center', marginBottom: '0.6rem' }}>
+        <span className={`wa-badge ${isAdmin ? 'wa-badge--purple' : 'wa-badge--lime'}`}>
+          {isAdmin ? 'ADMIN PORTAL' : 'WIKIARENA HUB'}
+        </span>
+      </div>
+      <h1>{isAdmin ? 'Masuk sebagai Admin' : 'Masuk ke WikiArena'}</h1>
+      <p className="auth-sub">
+        {isAdmin ? 'Akses dashboard pengelolaan & audit WikiArena.' : 'Masuk untuk menulis, merevisi, dan mengelola kontribusi Anda.'}
+      </p>
       {!isAdmin && redirectNotice && (
         <div
           role="status"

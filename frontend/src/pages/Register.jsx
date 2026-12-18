@@ -26,7 +26,10 @@ export default function Register() {
 
   return (
     <section className="wrap narrow">
-      <h1>Buat akun EsportWiki</h1>
+      <div style={{ textAlign: 'center', marginBottom: '0.6rem' }}>
+        <span className="wa-badge wa-badge--lime">WIKIARENA HUB</span>
+      </div>
+      <h1>Buat akun WikiArena</h1>
       <p className="auth-sub">Daftar untuk menulis dan mengedit artikel esport.</p>
       <form onSubmit={submit}>
         <label>Nama

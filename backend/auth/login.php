@@ -102,8 +102,22 @@ if ($user['role'] !== $portal) {
 }
 
 session_regenerate_id(true);
-$_SESSION['user'] = ['id' => (int)$user['id'], 'name' => $user['name'], 'email' => $user['email'], 'role' => $user['role']];
-$_SESSION['last_activity'] = time();
+if (!isset($_SESSION['tab_sessions']) || !is_array($_SESSION['tab_sessions'])) {
+    $_SESSION['tab_sessions'] = [];
+}
+$oldTabId = current_tab_id();
+if ($oldTabId !== null) {
+    unset($_SESSION['tab_sessions'][$oldTabId], $_SESSION['tab_expired_notices'][$oldTabId]);
+}
+
+$newTabId = bin2hex(random_bytes(16));
+$newCsrf = bin2hex(random_bytes(32));
+$loggedUser = ['id' => (int)$user['id'], 'name' => $user['name'], 'email' => $user['email'], 'role' => $user['role']];
+$_SESSION['tab_sessions'][$newTabId] = [
+    'user'          => $loggedUser,
+    'last_activity' => time(),
+    'csrf_token'    => $newCsrf,
+];
 
 log_login_attempt($db, (int)$user['id'], $email, $user['role'], 'success', $ip, 'Login berhasil melalui portal ' . $portal);
 log_security_event(
@@ -119,6 +133,7 @@ log_security_event(
 log_activity((int)$user['id'], 'Login berhasil ke portal ' . $portal, $user['role'] === 'admin' ? 'Admin Login' : 'User Login', '-', 'Login berhasil dari IP ' . $ip, 'Berhasil');
 
 respond(200, [
-    'user' => $_SESSION['user'],
-    'csrf_token' => csrf_token(),
+    'user'       => $loggedUser,
+    'tab_id'     => $newTabId,
+    'csrf_token' => $newCsrf,
 ]);
