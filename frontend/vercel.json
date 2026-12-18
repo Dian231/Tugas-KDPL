@@ -2,11 +2,11 @@
     "rewrites": [
         {
             "source": "/api/uploads/:path*",
-            "destination": "https://tugas-kdpl.ethiodeploy.app/uploads/:path*"
+            "destination": "https://tugas-kdpl.ethiodeploy.xyz/uploads/:path*"
         },
         {
             "source": "/api/:path*",
-            "destination": "https://tugas-kdpl.ethiodeploy.app/:path*"
+            "destination": "https://tugas-kdpl.ethiodeploy.xyz/:path*"
         },
         {
             "source": "/(.*)",
