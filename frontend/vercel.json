@@ -1,12 +1,39 @@
 {
+    "headers": [
+        {
+            "source": "/(.*)",
+            "headers": [
+                {
+                    "key": "X-Content-Type-Options",
+                    "value": "nosniff"
+                },
+                {
+                    "key": "X-Frame-Options",
+                    "value": "DENY"
+                },
+                {
+                    "key": "Referrer-Policy",
+                    "value": "strict-origin-when-cross-origin"
+                },
+                {
+                    "key": "Permissions-Policy",
+                    "value": "geolocation=(), microphone=(), camera=()"
+                },
+                {
+                    "key": "Content-Security-Policy",
+                    "value": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' https: data: blob:; connect-src 'self' https://tugas-kdpl.ethiodeploy.app; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+                }
+            ]
+        }
+    ],
     "rewrites": [
         {
             "source": "/api/uploads/:path*",
-            "destination": "https://tugas-kdpl.ethiodeploy.xyz/uploads/:path*"
+            "destination": "https://tugas-kdpl.ethiodeploy.app/uploads/:path*"
         },
         {
             "source": "/api/:path*",
-            "destination": "https://tugas-kdpl.ethiodeploy.xyz/:path*"
+            "destination": "https://tugas-kdpl.ethiodeploy.app/:path*"
         },
         {
             "source": "/(.*)",

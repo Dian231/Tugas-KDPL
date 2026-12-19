@@ -23,7 +23,7 @@ $reqOrigin = $_SERVER['HTTP_ORIGIN'] ?? '';
 if ($reqOrigin !== '' && in_array($reqOrigin, $allowedCorsOrigins, true)) {
     header('Access-Control-Allow-Origin: ' . $reqOrigin);
     header('Access-Control-Allow-Credentials: true');
-    header('Access-Control-Allow-Headers: Content-Type, X-CSRF-Token');
+    header('Access-Control-Allow-Headers: Content-Type, X-CSRF-Token, X-Tab-Id');
     header('Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS');
 }
 
@@ -56,30 +56,38 @@ if (PHP_SAPI !== 'cli') {
     session_start();
 
     $sessionIdleTimeout = 1800;
-    if (isset($_SESSION['user'])) {
-        if (isset($_SESSION['last_activity']) && (time() - (int)$_SESSION['last_activity']) > $sessionIdleTimeout) {
-            $expiredUser = $_SESSION['user'];
-            $_SESSION = [];
-            if (ini_get('session.use_cookies')) {
-                $p = session_get_cookie_params();
-                setcookie(session_name(), '', time() - 42000, $p['path'], $p['domain'], $p['secure'], $p['httponly']);
+    if (!isset($_SESSION['tab_sessions']) || !is_array($_SESSION['tab_sessions'])) {
+        $_SESSION['tab_sessions'] = [];
+    }
+    if (!isset($_SESSION['tab_expired_notices']) || !is_array($_SESSION['tab_expired_notices'])) {
+        $_SESSION['tab_expired_notices'] = [];
+    }
+
+    $reqTabId = current_tab_id();
+    $nowTs = time();
+    foreach ($_SESSION['tab_sessions'] as $tId => $tData) {
+        $lastAct = (int)($tData['last_activity'] ?? 0);
+        if ($lastAct > 0 && ($nowTs - $lastAct) > $sessionIdleTimeout) {
+            $expiredUser = $tData['user'] ?? [];
+            unset($_SESSION['tab_sessions'][$tId]);
+            if ($reqTabId !== null && hash_equals((string)$tId, $reqTabId)) {
+                $_SESSION['tab_expired_notices'][$reqTabId] = true;
             }
-            session_destroy();
-            session_start();
-            $_SESSION['session_expired_notice'] = true;
             log_security_event(
                 'session_expired',
                 'medium',
                 isset($expiredUser['id']) ? (int)$expiredUser['id'] : null,
                 $expiredUser['email'] ?? null,
-                'Sesi pengguna kedaluwarsa karena tidak aktif lebih dari 30 menit.',
+                'Sesi tab pengguna kedaluwarsa karena tidak aktif lebih dari 30 menit.',
                 $_SERVER['REQUEST_URI'] ?? null,
                 'Blocked',
                 $expiredUser['name'] ?? null
             );
-        } else {
-            $_SESSION['last_activity'] = time();
         }
+    }
+
+    if ($reqTabId !== null && isset($_SESSION['tab_sessions'][$reqTabId])) {
+        $_SESSION['tab_sessions'][$reqTabId]['last_activity'] = $nowTs;
     }
 }
 
@@ -144,8 +152,24 @@ function respond(int $code, array $data): void {
     exit;
 }
 
+function current_tab_id(): ?string {
+    $raw = trim((string)($_SERVER['HTTP_X_TAB_ID'] ?? ''));
+    if ($raw === '' || !preg_match('/^[a-zA-Z0-9_-]{16,64}$/', $raw)) {
+        return null;
+    }
+    return $raw;
+}
+
 function current_user(): ?array {
-    return $_SESSION['user'] ?? null;
+    $tabId = current_tab_id();
+    if ($tabId === null) {
+        return null;
+    }
+    $tab = $_SESSION['tab_sessions'][$tabId] ?? null;
+    if (!is_array($tab) || empty($tab['user'])) {
+        return null;
+    }
+    return $tab['user'];
 }
 
 function require_auth(): array {
@@ -153,11 +177,12 @@ function require_auth(): array {
     if (!$u) {
         $endpoint = $_SERVER['REQUEST_URI'] ?? 'unknown';
         $hasCookie = !empty($_COOKIE[session_name()]);
-        if (!empty($_SESSION['session_expired_notice'])) {
-            unset($_SESSION['session_expired_notice']);
+        $tabId = current_tab_id();
+        if ($tabId !== null && !empty($_SESSION['tab_expired_notices'][$tabId])) {
+            unset($_SESSION['tab_expired_notices'][$tabId]);
             log_security_event('invalid_session', 'medium', null, null, 'Percobaan akses menggunakan sesi yang telah kedaluwarsa.', $endpoint, 'Blocked');
         } elseif ($hasCookie) {
-            log_security_event('invalid_session', 'medium', null, null, 'Percobaan akses menggunakan session cookie yang tidak valid atau sudah diinvalidasi.', $endpoint, 'Blocked');
+            log_security_event('invalid_session', 'medium', null, null, 'Percobaan akses menggunakan token sesi tab atau cookie yang tidak valid.', $endpoint, 'Blocked');
         } else {
             log_security_event('unauthorized_access', 'medium', null, null, 'Guest mencoba mengakses endpoint yang memerlukan autentikasi.', $endpoint, 'Blocked');
         }
@@ -171,13 +196,17 @@ function require_role(string $role): array {
 }
 
 /**
- * Generate or retrieve CSRF token for current session
+ * Generate or retrieve CSRF token for current tab session
  */
 function csrf_token(): string {
-    if (empty($_SESSION['csrf_token'])) {
-        $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+    $tabId = current_tab_id();
+    if ($tabId === null || !isset($_SESSION['tab_sessions'][$tabId])) {
+        return '';
     }
-    return $_SESSION['csrf_token'];
+    if (empty($_SESSION['tab_sessions'][$tabId]['csrf_token'])) {
+        $_SESSION['tab_sessions'][$tabId]['csrf_token'] = bin2hex(random_bytes(32));
+    }
+    return $_SESSION['tab_sessions'][$tabId]['csrf_token'];
 }
 
 /**
@@ -187,7 +216,10 @@ function verify_csrf(): void {
     if ($_SERVER['REQUEST_METHOD'] === 'GET' || $_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
         return;
     }
-    $sessionToken = $_SESSION['csrf_token'] ?? '';
+    $tabId = current_tab_id();
+    $sessionToken = ($tabId !== null && isset($_SESSION['tab_sessions'][$tabId]['csrf_token']))
+        ? (string)$_SESSION['tab_sessions'][$tabId]['csrf_token']
+        : '';
     $headerToken = $_SERVER['HTTP_X_CSRF_TOKEN'] ?? '';
     if ($sessionToken === '' || $headerToken === '' || !hash_equals($sessionToken, $headerToken)) {
         $u = current_user();
@@ -975,11 +1007,12 @@ function require_role_secure(string $role): array {
     $endpoint = $_SERVER['REQUEST_URI'] ?? 'unknown';
     if (!$u) {
         $hasCookie = !empty($_COOKIE[session_name()]);
-        if (!empty($_SESSION['session_expired_notice'])) {
-            unset($_SESSION['session_expired_notice']);
+        $tabId = current_tab_id();
+        if ($tabId !== null && !empty($_SESSION['tab_expired_notices'][$tabId])) {
+            unset($_SESSION['tab_expired_notices'][$tabId]);
             log_security_event('invalid_session', 'medium', null, null, 'Percobaan akses endpoint ' . $role . ' menggunakan sesi yang telah kedaluwarsa.', $endpoint, 'Blocked');
         } elseif ($hasCookie) {
-            log_security_event('invalid_session', 'medium', null, null, 'Percobaan akses endpoint ' . $role . ' dengan session cookie yang tidak valid.', $endpoint, 'Blocked');
+            log_security_event('invalid_session', 'medium', null, null, 'Percobaan akses endpoint ' . $role . ' dengan token sesi tab atau cookie yang tidak valid.', $endpoint, 'Blocked');
         } else {
             log_security_event('unauthorized_access', 'high', null, null, "Guest mencoba mengakses endpoint khusus '$role' tanpa autentikasi.", $endpoint, 'Blocked');
         }

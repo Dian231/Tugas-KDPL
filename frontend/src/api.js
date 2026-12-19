@@ -1,6 +1,27 @@
 const API_BASE = (import.meta.env.VITE_API_URL || '/api').replace(/\/$/, '');
+const TAB_STORAGE_KEY = 'wa_tab_id';
 
 let csrfToken = '';
+
+function createTabId() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID().replace(/-/g, '');
+  }
+  return Math.random().toString(36).slice(2) + Date.now().toString(36);
+}
+
+function getTabId() {
+  try {
+    let id = sessionStorage.getItem(TAB_STORAGE_KEY) || '';
+    if (!/^[a-zA-Z0-9_-]{16,64}$/.test(id)) {
+      id = createTabId();
+      sessionStorage.setItem(TAB_STORAGE_KEY, id);
+    }
+    return id;
+  } catch {
+    return createTabId();
+  }
+}
 
 export function setCsrfToken(token) {
   csrfToken = token || '';
@@ -9,6 +30,7 @@ export function setCsrfToken(token) {
 async function request(path, options = {}) {
   const isFormData = options.body instanceof FormData;
   const headers = isFormData ? {} : { 'Content-Type': 'application/json' };
+  headers['X-Tab-Id'] = getTabId();
   if (csrfToken) {
     headers['X-CSRF-Token'] = csrfToken;
   }
@@ -22,6 +44,11 @@ async function request(path, options = {}) {
     },
   });
   const data = await res.json().catch(() => ({}));
+  if (data && data.tab_id) {
+    try {
+      sessionStorage.setItem(TAB_STORAGE_KEY, data.tab_id);
+    } catch {}
+  }
   if (data && data.csrf_token) {
     csrfToken = data.csrf_token;
   }
@@ -36,7 +63,16 @@ export const api = {
     request('/auth/login.php', { method: 'POST', body: JSON.stringify({ email, password, portal }) }),
   register: (name, email, password) =>
     request('/auth/register.php', { method: 'POST', body: JSON.stringify({ name, email, password }) }),
-  logout: () => request('/auth/logout.php', { method: 'POST' }),
+  logout: async () => {
+    try {
+      return await request('/auth/logout.php', { method: 'POST' });
+    } finally {
+      csrfToken = '';
+      try {
+        sessionStorage.removeItem(TAB_STORAGE_KEY);
+      } catch {}
+    }
+  },
 
   articles: (category = '') =>
     request(`/articles.php${category ? `?category=${encodeURIComponent(category)}` : ''}`),
